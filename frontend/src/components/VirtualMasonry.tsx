@@ -188,7 +188,7 @@ const AssetCard = React.memo(function AssetCard({
               <Layers className="w-3 h-3" />×{item.recipe_count}
             </button>
           )}
-          {item.reference_image_url && onOpenRefCompare && (() => {
+          {item.media_type !== "video" && item.reference_image_url && onOpenRefCompare && (() => {
             const refCount = item.reference_images?.length || 1;
             const label =
               refCount > 1

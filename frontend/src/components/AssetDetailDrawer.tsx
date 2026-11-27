@@ -334,8 +334,8 @@ export const AssetDetailDrawer: React.FC<Props> = ({
             </button>
           </div>
 
-          {/* Reference Image Compare Button (single-ref split or multi-ref N-grid) */}
-          {detail.reference_image_url && (() => {
+          {/* Reference Image Compare Button (images only — video's first frame is already the reference) */}
+          {detail.media_type !== "video" && detail.reference_image_url && (() => {
             const refs = detail.reference_images && detail.reference_images.length > 0
               ? detail.reference_images
               : [{ url: detail.reference_image_url, label: "" }];

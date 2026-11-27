@@ -819,7 +819,7 @@ export const LightboxModal: React.FC<Props> = ({ items, currentIndex, onChangeIn
         </div>
 
         <div className="pointer-events-auto flex items-center gap-1.5">
-          {item.reference_image_url && onOpenRefCompare && (
+          {item.media_type !== "video" && item.reference_image_url && onOpenRefCompare && (
             <button
               type="button"
               onClick={() => onOpenRefCompare(item)}
