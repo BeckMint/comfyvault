@@ -199,6 +199,10 @@ export interface LoraMatrixRow {
   min_strength: number;
   max_strength: number;
   last_used: number;
+  trigger_words?: string;
+  config_min?: number | null;
+  config_max?: number | null;
+  config_notes?: string;
   samples: Array<{
     id: number;
     filename: string;

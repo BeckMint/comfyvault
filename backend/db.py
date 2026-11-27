@@ -237,6 +237,16 @@ class VaultDB:
                     value TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS lora_configs (
+                    lora_name TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL DEFAULT '',
+                    trigger_words TEXT NOT NULL DEFAULT '',
+                    min_strength REAL,
+                    max_strength REAL,
+                    notes TEXT NOT NULL DEFAULT '',
+                    updated_at REAL NOT NULL DEFAULT 0
+                );
+
                 CREATE TABLE IF NOT EXISTS workflow_files_cache (
                     path TEXT PRIMARY KEY,
                     base_dir TEXT NOT NULL,
@@ -1197,9 +1207,89 @@ class VaultDB:
                 conn.execute("DELETE FROM asset_tags WHERE asset_id = ? AND tag_id = ?", (asset_id, tag_id))
             conn.commit()
 
+    # --- LoRA Configs (Trigger Words & Weight Bounds) ---
+    @staticmethod
+    def _norm_lora_key(name: str) -> str:
+        return str(name or "").replace("\\", "/").strip().lower()
+
+    def list_lora_configs(self) -> List[Dict[str, Any]]:
+        rows = self._conn().execute(
+            "SELECT lora_name, display_name, trigger_words, min_strength, max_strength, notes, updated_at FROM lora_configs ORDER BY updated_at DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_lora_configs_lookup(self) -> Dict[str, Dict[str, Any]]:
+        """Build lookup map supporting both normalized full relative path and lowercase basename."""
+        rows = self.list_lora_configs()
+        lookup: Dict[str, Dict[str, Any]] = {}
+        for r in rows:
+            key = self._norm_lora_key(r["lora_name"])
+            if not key:
+                continue
+            lookup[key] = r
+            base = key.split("/")[-1]
+            if base and base not in lookup:
+                lookup[base] = r
+        return lookup
+
+    def upsert_lora_config(
+        self,
+        lora_name: str,
+        trigger_words: str = "",
+        min_strength: Optional[float] = None,
+        max_strength: Optional[float] = None,
+        notes: str = "",
+    ) -> Dict[str, Any]:
+        norm = self._norm_lora_key(lora_name)
+        if not norm:
+            raise ValueError("lora_name required")
+        display = str(lora_name).replace("\\", "/").strip()
+        now = time.time()
+        with self._write_lock:
+            conn = self._conn()
+            conn.execute(
+                """
+                INSERT INTO lora_configs(lora_name, display_name, trigger_words, min_strength, max_strength, notes, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(lora_name) DO UPDATE SET
+                    display_name=excluded.display_name,
+                    trigger_words=excluded.trigger_words,
+                    min_strength=excluded.min_strength,
+                    max_strength=excluded.max_strength,
+                    notes=excluded.notes,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    norm,
+                    display,
+                    (trigger_words or "").strip(),
+                    float(min_strength) if min_strength is not None else None,
+                    float(max_strength) if max_strength is not None else None,
+                    (notes or "").strip(),
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT lora_name, display_name, trigger_words, min_strength, max_strength, notes, updated_at FROM lora_configs WHERE lora_name = ?",
+                (norm,),
+            ).fetchone()
+            return dict(row) if row else {}
+
+    def delete_lora_config(self, lora_name: str) -> bool:
+        norm = self._norm_lora_key(lora_name)
+        if not norm:
+            return False
+        with self._write_lock:
+            conn = self._conn()
+            cur = conn.execute("DELETE FROM lora_configs WHERE lora_name = ?", (norm,))
+            conn.commit()
+            return cur.rowcount > 0
+
     # --- LoRA Matrix ---
     def get_lora_matrix(self) -> List[Dict[str, Any]]:
         conn = self._conn()
+        cfg_lookup = self.get_lora_configs_lookup()
         rows = conn.execute(
             """
             SELECT al.lora_name,
@@ -1214,12 +1304,18 @@ class VaultDB:
             WHERE a.is_deleted = 0 AND al.enabled = 1
             GROUP BY al.lora_name
             ORDER BY total_count DESC
-            LIMIT 120
+            LIMIT 160
             """
         ).fetchall()
 
         result = []
+        seen_norm: set = set()
         for r in rows:
+            norm = self._norm_lora_key(r["lora_name"])
+            base = norm.split("/")[-1]
+            seen_norm.add(norm)
+            seen_norm.add(base)
+            cfg = cfg_lookup.get(norm) or cfg_lookup.get(base)
             samples = conn.execute(
                 """
                 SELECT a.id, a.filename, a.thumb_name, a.media_type, a.rating, a.flag, al.strength_model
@@ -1240,6 +1336,10 @@ class VaultDB:
                     "min_strength": r["min_strength"],
                     "max_strength": r["max_strength"],
                     "last_used": r["last_used"],
+                    "trigger_words": (cfg or {}).get("trigger_words", ""),
+                    "config_min": (cfg or {}).get("min_strength"),
+                    "config_max": (cfg or {}).get("max_strength"),
+                    "config_notes": (cfg or {}).get("notes", ""),
                     "samples": [
                         {
                             "id": s["id"],
@@ -1252,6 +1352,31 @@ class VaultDB:
                         }
                         for s in samples
                     ],
+                }
+            )
+
+        # Also append any DB-configured LoRAs that haven't been used in indexed outputs yet
+        for cfg in self.list_lora_configs():
+            norm = self._norm_lora_key(cfg["lora_name"])
+            base = norm.split("/")[-1]
+            if norm in seen_norm or base in seen_norm:
+                continue
+            seen_norm.add(norm)
+            result.append(
+                {
+                    "lora_name": cfg.get("display_name") or cfg["lora_name"],
+                    "total_count": 0,
+                    "pick_count": 0,
+                    "pick_rate": 0.0,
+                    "avg_strength": 0.0,
+                    "min_strength": cfg.get("min_strength") if cfg.get("min_strength") is not None else 0.0,
+                    "max_strength": cfg.get("max_strength") if cfg.get("max_strength") is not None else 1.0,
+                    "last_used": cfg.get("updated_at") or 0,
+                    "trigger_words": cfg.get("trigger_words", ""),
+                    "config_min": cfg.get("min_strength"),
+                    "config_max": cfg.get("max_strength"),
+                    "config_notes": cfg.get("notes", ""),
+                    "samples": [],
                 }
             )
         return result

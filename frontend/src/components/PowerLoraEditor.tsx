@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Search, Sliders, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Search, Sliders, Trash2, X, Zap } from "lucide-react";
+import { api } from "../api";
 import { useI18n } from "../i18n";
 
 export interface RgthreeLoraEntry {
@@ -13,12 +14,14 @@ interface Props {
   nodeInputs: Record<string, any>;
   availableLoras: string[];
   autoRanges?: Record<string, { min: number; max: number; source?: string }>;
+  loraTriggers?: Record<string, string>;
   onReplaceNodeInputs: (nextInputs: Record<string, any>) => void;
 }
 
 interface LoraRange {
   min: number;
   max: number;
+  source?: string;
 }
 
 const SLIDER_LORA_RE = /slider|size|breast|muscle|age|weight|height|bust|waist|hip|scale|detail|lighting|contrast/i;
@@ -33,28 +36,64 @@ function loadCustomRanges(): Record<string, LoraRange> {
   }
 }
 
+function lookupLoraTrigger(loraName: string, loraTriggers?: Record<string, string>): string {
+  if (!loraTriggers) return "";
+  const norm = loraName.replace(/\\/g, "/");
+  const normLow = norm.toLowerCase();
+  const base = norm.split("/").pop() || norm;
+  const baseLow = base.toLowerCase();
+  return (
+    loraTriggers[loraName] ||
+    loraTriggers[norm] ||
+    loraTriggers[normLow] ||
+    loraTriggers[base] ||
+    loraTriggers[baseLow] ||
+    ""
+  ).trim();
+}
+
 function getEffectiveRange(
   loraName: string,
   curVal: number,
+  sessionRanges: Record<string, LoraRange>,
   customRanges: Record<string, LoraRange>,
   autoRanges?: Record<string, LoraRange>
 ): LoraRange {
   const norm = loraName.replace(/\\/g, "/");
+  const normLow = norm.toLowerCase();
+  const base = norm.split("/").pop() || norm;
+  const baseLow = base.toLowerCase();
+  const session = sessionRanges[loraName] || sessionRanges[norm];
   const custom = customRanges[loraName] || customRanges[norm];
-  const auto = autoRanges?.[loraName] || autoRanges?.[norm];
-  let base: LoraRange;
-  if (custom && typeof custom.min === "number" && typeof custom.max === "number" && custom.max > custom.min) {
-    base = custom;
+  const auto =
+    autoRanges?.[loraName] ||
+    autoRanges?.[norm] ||
+    autoRanges?.[normLow] ||
+    autoRanges?.[base] ||
+    autoRanges?.[baseLow];
+  let baseRange: LoraRange;
+  if (session && typeof session.min === "number" && typeof session.max === "number" && session.max > session.min) {
+    baseRange = session;
+  } else if (
+    auto &&
+    auto.source === "db" &&
+    typeof auto.min === "number" &&
+    typeof auto.max === "number" &&
+    auto.max > auto.min
+  ) {
+    baseRange = auto;
+  } else if (custom && typeof custom.min === "number" && typeof custom.max === "number" && custom.max > custom.min) {
+    baseRange = custom;
   } else if (auto && typeof auto.min === "number" && typeof auto.max === "number" && auto.max > auto.min) {
-    base = auto;
+    baseRange = auto;
   } else if (SLIDER_LORA_RE.test(loraName)) {
-    base = { min: -5, max: 8 };
+    baseRange = { min: -5, max: 8 };
   } else {
-    base = { min: -2, max: 2 };
+    baseRange = { min: -2, max: 2 };
   }
   return {
-    min: curVal < base.min ? Math.round(curVal * 100) / 100 : base.min,
-    max: curVal > base.max ? Math.round(curVal * 100) / 100 : base.max,
+    min: curVal < baseRange.min ? Math.round(curVal * 100) / 100 : baseRange.min,
+    max: curVal > baseRange.max ? Math.round(curVal * 100) / 100 : baseRange.max,
   };
 }
 
@@ -67,11 +106,13 @@ export const PowerLoraEditor: React.FC<Props> = ({
   nodeInputs,
   availableLoras,
   autoRanges,
+  loraTriggers,
   onReplaceNodeInputs,
 }) => {
   const { t } = useI18n();
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState("");
+  const [sessionRanges, setSessionRanges] = useState<Record<string, LoraRange>>({});
   const [customRanges, setCustomRanges] = useState<Record<string, LoraRange>>(loadCustomRanges);
   const [editingRangeLora, setEditingRangeLora] = useState<string | null>(null);
   const [rangeMinDraft, setRangeMinDraft] = useState("-5");
@@ -148,6 +189,7 @@ export const PowerLoraEditor: React.FC<Props> = ({
     const mn = Number(rangeMinDraft);
     const mx = Number(rangeMaxDraft);
     if (Number.isNaN(mn) || Number.isNaN(mx) || mx <= mn) return;
+    setSessionRanges((prev) => ({ ...prev, [loraName]: { min: mn, max: mx, source: "db" } }));
     setCustomRanges((prev) => {
       const next = { ...prev, [loraName]: { min: mn, max: mx } };
       try {
@@ -155,6 +197,14 @@ export const PowerLoraEditor: React.FC<Props> = ({
       } catch {}
       return next;
     });
+    api
+      .saveLoraConfig({
+        lora_name: loraName,
+        trigger_words: lookupLoraTrigger(loraName, loraTriggers),
+        min_strength: mn,
+        max_strength: mx,
+      })
+      .catch(() => {});
     setEditingRangeLora(null);
   };
 
@@ -167,7 +217,8 @@ export const PowerLoraEditor: React.FC<Props> = ({
   return (
     <div className="sm:col-span-2 md:col-span-2 space-y-2">
       {loraList.map((item, idx) => {
-        const range = getEffectiveRange(item.lora, item.strength, customRanges, autoRanges);
+        const range = getEffectiveRange(item.lora, item.strength, sessionRanges, customRanges, autoRanges);
+        const trig = lookupLoraTrigger(item.lora, loraTriggers);
         const step = 0.01;
         const isEditingRange = editingRangeLora === item.lora;
 
@@ -189,6 +240,22 @@ export const PowerLoraEditor: React.FC<Props> = ({
                 <span className="text-[11px] font-mono text-zinc-200 truncate" title={item.lora}>
                   {item.lora.split(/[\\/]/).pop() || item.lora}
                 </span>
+                {trig && (
+                  <span
+                    title={t(
+                      `启用时自动注入触发词（插入在 ------ 之后）：${trig}`,
+                      `Auto-injected trigger words (after ------): ${trig}`
+                    )}
+                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 border ${
+                      item.on
+                        ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
+                        : "bg-zinc-800/70 border-zinc-700/60 text-zinc-500"
+                    }`}
+                  >
+                    <Zap className="w-2.5 h-2.5" />
+                    {t("自动触发词", "Auto-Trigger")}
+                  </span>
+                )}
               </label>
 
               {/* Editable Strength + Custom Range + Reorder + Delete */}

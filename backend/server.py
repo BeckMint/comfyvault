@@ -285,20 +285,158 @@ class VaultApp:
             }
         )
 
+    def _inject_lora_triggers_sync(self, prompt_json: Dict[str, Any]) -> tuple:
+        """Auto-inject DB-configured trigger words for all ENABLED LoRAs in prompt_json.
+        - Returns (modified_copy, injected_triggers_list).
+        - Never mutates caller's dict.
+        - If the primary positive prompt has a '------' divider (character LoRA block above),
+          inserts enabled LoRA triggers right AFTER '------' so the character LoRA fixed block stays untouched.
+        - Skips any trigger phrase already present in the prompt (case-insensitive).
+        """
+        import copy
+        from .parser import parse_comfy_metadata
+        from .prompt_converter import split_divider_prompt
+
+        cfg_lookup = self.db.get_lora_configs_lookup()
+        if not cfg_lookup or not isinstance(prompt_json, dict):
+            return prompt_json, []
+
+        # 1. Collect all enabled LoRA names in execution order
+        enabled_loras: list = []
+        for _nid, node in prompt_json.items():
+            if not isinstance(node, dict):
+                continue
+            ct = str(node.get("class_type") or "").lower()
+            inputs = node.get("inputs") or {}
+            if not isinstance(inputs, dict):
+                continue
+
+            # rgthree Power Lora Loader
+            if "power lora" in ct or any(isinstance(v, dict) and "lora" in v for v in inputs.values()):
+                for k, v in inputs.items():
+                    if isinstance(v, dict) and "lora" in v:
+                        if not bool(v.get("on", True)):
+                            continue
+                        try:
+                            st = float(v.get("strength", 1.0))
+                        except Exception:
+                            st = 1.0
+                        if abs(st) <= 1e-6:
+                            continue
+                        lname = str(v.get("lora") or "").strip()
+                        if lname and lname.lower() != "none":
+                            enabled_loras.append(lname)
+                continue
+
+            # Standard LoraLoader / LoraLoaderModelOnly
+            if "lora" in ct and isinstance(inputs.get("lora_name"), str):
+                lname = str(inputs["lora_name"]).strip()
+                try:
+                    st = float(inputs.get("strength_model", 1.0))
+                except Exception:
+                    st = 1.0
+                if lname and lname.lower() != "none" and abs(st) > 1e-6:
+                    enabled_loras.append(lname)
+                continue
+
+            # Stacker-style nodes (lora_name_1..10)
+            if "lora" in ct:
+                for i in range(1, 12):
+                    lk = f"lora_name_{i}"
+                    if isinstance(inputs.get(lk), str):
+                        sw = inputs.get(f"switch_{i}")
+                        if isinstance(sw, str) and sw.lower() == "off":
+                            continue
+                        lname = str(inputs[lk]).strip()
+                        try:
+                            st = float(inputs.get(f"lora_wt_{i}", inputs.get(f"model_weight_{i}", 1.0)))
+                        except Exception:
+                            st = 1.0
+                        if lname and lname.lower() != "none" and abs(st) > 1e-6:
+                            enabled_loras.append(lname)
+
+        if not enabled_loras:
+            return prompt_json, []
+
+        # 2. Match enabled LoRAs against DB lora_configs
+        raw_triggers: list = []
+        seen_trigs: set = set()
+        for lname in enabled_loras:
+            norm = lname.replace("\\", "/").strip().lower()
+            base = norm.split("/")[-1]
+            cfg = cfg_lookup.get(norm) or cfg_lookup.get(base)
+            if not cfg:
+                continue
+            tw = str(cfg.get("trigger_words") or "").strip()
+            if not tw:
+                continue
+            key_low = tw.lower()
+            if key_low not in seen_trigs:
+                seen_trigs.add(key_low)
+                raw_triggers.append(tw)
+
+        if not raw_triggers:
+            return prompt_json, []
+
+        # 3. Locate primary positive prompt node
+        parsed = parse_comfy_metadata(prompt_json, None)
+        prompts = parsed.get("prompts") or []
+        pos_nodes = [p for p in prompts if p.get("role") in ("positive", "prompt")]
+        target_p = next((p for p in pos_nodes if "------" in str(p.get("text") or "")), None)
+        if target_p is None and pos_nodes:
+            target_p = pos_nodes[0]
+        if target_p is None:
+            return prompt_json, []
+
+        nid = str(target_p["node_id"])
+        ikey = str(target_p["input_key"])
+        if nid not in prompt_json or not isinstance(prompt_json[nid].get("inputs"), dict):
+            return prompt_json, []
+        cur_text = str(prompt_json[nid]["inputs"].get(ikey) or "")
+        cur_low = cur_text.lower()
+
+        # 4. Filter out triggers already present in the prompt (e.g. character LoRA trigger above ------)
+        to_inject: list = []
+        for tw in raw_triggers:
+            if tw.lower() in cur_low:
+                continue
+            to_inject.append(tw)
+
+        if not to_inject:
+            return prompt_json, []
+
+        joined = ", ".join(to_inject)
+        has_div, fixed_prefix, editable_suffix = split_divider_prompt(cur_text)
+        if has_div and fixed_prefix:
+            if editable_suffix.strip():
+                new_text = f"{fixed_prefix.rstrip()}\n\n{joined}, {editable_suffix.lstrip()}"
+            else:
+                new_text = f"{fixed_prefix.rstrip()}\n\n{joined}"
+        else:
+            new_text = f"{joined}, {cur_text.lstrip()}" if cur_text.strip() else joined
+
+        out_prompt = copy.deepcopy(prompt_json)
+        out_prompt[nid]["inputs"][ikey] = new_text
+        return out_prompt, to_inject
+
     async def handle_remix(self, request: web.Request) -> web.Response:
         asset_id = int(request.match_info["id"])
         body = await request.json()
         try:
+            p_override = body.get("prompt_json")
+            injected: list = []
+            if isinstance(p_override, dict):
+                p_override, injected = await asyncio.to_thread(self._inject_lora_triggers_sync, p_override)
             pids = await self.bridge.remix_asset(
                 asset_id,
-                prompt_json_override=body.get("prompt_json"),
+                prompt_json_override=p_override,
                 prompt_edits=body.get("prompt_edits"),
                 lora_edits=body.get("lora_edits"),
                 param_edits=body.get("param_edits"),
                 randomize_seed=bool(body.get("randomize_seed", True)),
                 batch_count=int(body.get("batch_count", 1)),
             )
-            return web.json_response({"ok": True, "prompt_ids": pids})
+            return web.json_response({"ok": True, "prompt_ids": pids, "injected_triggers": injected})
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 
@@ -495,14 +633,15 @@ class VaultApp:
             ref_img = str(body.get("reference_image") or "").strip() or None
             if ref_img:
                 ref_img = Path(ref_img).name
+            prompt_to_run, injected = await asyncio.to_thread(self._inject_lora_triggers_sync, prompt_json)
             pids = await self.bridge.run_custom_prompt(
-                prompt_json,
+                prompt_to_run,
                 body.get("workflow_json"),
                 randomize_seed=bool(body.get("randomize_seed", True)),
                 batch_count=int(body.get("batch_count", 1)),
                 reference_image=ref_img,
             )
-            return web.json_response({"ok": True, "prompt_ids": pids})
+            return web.json_response({"ok": True, "prompt_ids": pids, "injected_triggers": injected})
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 
@@ -724,7 +863,22 @@ class VaultApp:
             items = await asyncio.to_thread(_scan_local_loras)
 
         ranges = await asyncio.to_thread(self._detect_lora_ranges_sync, items)
-        return web.json_response({"items": items, "ranges": ranges})
+        cfg_lookup = await asyncio.to_thread(self.db.get_lora_configs_lookup)
+        triggers: Dict[str, str] = {}
+        for item in items:
+            norm = str(item).replace("\\", "/").strip().lower()
+            base = norm.split("/")[-1]
+            cfg = cfg_lookup.get(norm) or cfg_lookup.get(base)
+            if not cfg:
+                continue
+            if cfg.get("trigger_words"):
+                triggers[item] = str(cfg["trigger_words"])
+                triggers[norm] = str(cfg["trigger_words"])
+            cmin = cfg.get("min_strength")
+            cmax = cfg.get("max_strength")
+            if cmin is not None and cmax is not None and float(cmax) > float(cmin):
+                ranges[item] = {"min": float(cmin), "max": float(cmax), "source": "db"}
+        return web.json_response({"items": items, "ranges": ranges, "triggers": triggers})
 
     async def handle_get_settings(self, request: web.Request) -> web.Response:
         wf_dirs = await asyncio.to_thread(self.db.get_setting, "workflow_dirs", DEFAULT_WORKFLOW_DIRS)
@@ -1252,6 +1406,39 @@ class VaultApp:
         data = await asyncio.to_thread(self.db.get_lora_matrix)
         return web.json_response({"items": data})
 
+    async def handle_list_lora_configs(self, request: web.Request) -> web.Response:
+        data = await asyncio.to_thread(self.db.list_lora_configs)
+        return web.json_response({"items": data})
+
+    async def handle_upsert_lora_config(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        lora_name = str(body.get("lora_name") or "").strip()
+        if not lora_name:
+            return web.json_response({"error": "缺少 lora_name"}, status=400)
+        raw_min = body.get("min_strength")
+        raw_max = body.get("max_strength")
+        min_s = float(raw_min) if raw_min is not None and str(raw_min).strip() != "" else None
+        max_s = float(raw_max) if raw_max is not None and str(raw_max).strip() != "" else None
+        if min_s is not None and max_s is not None and max_s <= min_s:
+            return web.json_response({"error": "权重上限必须大于下限"}, status=400)
+        item = await asyncio.to_thread(
+            self.db.upsert_lora_config,
+            lora_name,
+            str(body.get("trigger_words") or ""),
+            min_s,
+            max_s,
+            str(body.get("notes") or ""),
+        )
+        return web.json_response({"ok": True, "item": item})
+
+    async def handle_delete_lora_config(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        lora_name = str(body.get("lora_name") or "").strip()
+        if not lora_name:
+            return web.json_response({"error": "缺少 lora_name"}, status=400)
+        ok = await asyncio.to_thread(self.db.delete_lora_config, lora_name)
+        return web.json_response({"ok": ok})
+
     async def handle_list_snippets(self, request: web.Request) -> web.Response:
         data = await asyncio.to_thread(self.db.list_snippets)
         return web.json_response({"items": data})
@@ -1608,6 +1795,9 @@ class VaultApp:
         app.router.add_post("/api/folders/rename", self.handle_folder_rename)
         app.router.add_post("/api/folders/delete", self.handle_folder_delete)
         app.router.add_get("/api/loras/matrix", self.handle_lora_matrix)
+        app.router.add_get("/api/loras/configs", self.handle_list_lora_configs)
+        app.router.add_put("/api/loras/configs", self.handle_upsert_lora_config)
+        app.router.add_delete("/api/loras/configs", self.handle_delete_lora_config)
         app.router.add_get("/api/snippets", self.handle_list_snippets)
         app.router.add_post("/api/snippets", self.handle_create_snippet)
         app.router.add_put("/api/snippets/{id:\\d+}", self.handle_update_snippet)

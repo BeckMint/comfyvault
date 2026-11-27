@@ -252,6 +252,7 @@ export const WorkflowCreateModal: React.FC<Props> = ({
   const [snippets, setSnippets] = useState<SnippetItem[]>([]);
   const [availableLoras, setAvailableLoras] = useState<string[]>([]);
   const [loraRanges, setLoraRanges] = useState<Record<string, { min: number; max: number; source?: string }>>({});
+  const [loraTriggers, setLoraTriggers] = useState<Record<string, string>>({});
   const [showSnippets, setShowSnippets] = useState(false);
   const [focusedField, setFocusedField] = useState<{ nid: string; key: string } | null>(null);
   const [uploadedPreviews, setUploadedPreviews] = useState<Record<string, string>>({});
@@ -384,6 +385,7 @@ export const WorkflowCreateModal: React.FC<Props> = ({
     api.listComfyLoras().then((r) => {
       setAvailableLoras(r.items || []);
       setLoraRanges(r.ranges || {});
+      setLoraTriggers(r.triggers || {});
     }).catch(() => {});
   }, []);
 
@@ -609,10 +611,17 @@ export const WorkflowCreateModal: React.FC<Props> = ({
         batch_count: batchCount,
         reference_image: linkedRefImage || undefined,
       });
+      const trigNote =
+        res.injected_triggers && res.injected_triggers.length > 0
+          ? t(
+              `（已自动注入触发词：${res.injected_triggers.join(", ")}）`,
+              ` (Auto-injected triggers: ${res.injected_triggers.join(", ")})`
+            )
+          : "";
       onSubmitted(
         t(
-          `工作流已提交 ${res.prompt_ids.length} 个生成任务到 ComfyUI！`,
-          `Submitted ${res.prompt_ids.length} workflow generation task(s) to ComfyUI!`
+          `工作流已提交 ${res.prompt_ids.length} 个生成任务到 ComfyUI！${trigNote}`,
+          `Submitted ${res.prompt_ids.length} workflow generation task(s) to ComfyUI!${trigNote}`
         )
       );
       onClose();
@@ -981,6 +990,7 @@ export const WorkflowCreateModal: React.FC<Props> = ({
                             nodeInputs={promptJson[node.nid].inputs}
                             availableLoras={availableLoras}
                             autoRanges={loraRanges}
+                            loraTriggers={loraTriggers}
                             onReplaceNodeInputs={(nextInputs) => replaceNodeInputs(node.nid, nextInputs)}
                           />
                         ) : (

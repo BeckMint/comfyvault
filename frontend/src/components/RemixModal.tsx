@@ -138,6 +138,7 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
   const [snippets, setSnippets] = useState<SnippetItem[]>([]);
   const [availableLoras, setAvailableLoras] = useState<string[]>([]);
   const [loraRanges, setLoraRanges] = useState<Record<string, { min: number; max: number; source?: string }>>({});
+  const [loraTriggers, setLoraTriggers] = useState<Record<string, string>>({});
   const [activePromptKey, setActivePromptKey] = useState<{ nid: string; key: string } | null>(() =>
     sortedPromptEntries[0] ? { nid: sortedPromptEntries[0].node_id, key: sortedPromptEntries[0].input_key } : null
   );
@@ -160,6 +161,7 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
     api.listComfyLoras().then((r) => {
       setAvailableLoras(r.items || []);
       setLoraRanges(r.ranges || {});
+      setLoraTriggers(r.triggers || {});
     }).catch(() => {});
   }, [detail.id]);
 
@@ -272,10 +274,17 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
         randomize_seed: randomizeSeed,
         batch_count: batchCount,
       });
+      const trigNote =
+        res.injected_triggers && res.injected_triggers.length > 0
+          ? t(
+              `；已自动注入触发词：${res.injected_triggers.join(", ")}`,
+              `; auto-injected triggers: ${res.injected_triggers.join(", ")}`
+            )
+          : "";
       onSubmitted(
         t(
-          `已提交 ${res.prompt_ids.length} 个无损派生任务到 ComfyUI（原图参数保持不变）`,
-          `Submitted ${res.prompt_ids.length} non-destructive remix task(s) to ComfyUI (original asset remains unchanged)`
+          `已提交 ${res.prompt_ids.length} 个无损派生任务到 ComfyUI（原图参数保持不变${trigNote}）`,
+          `Submitted ${res.prompt_ids.length} non-destructive remix task(s) to ComfyUI (original asset remains unchanged${trigNote})`
         )
       );
       onClose();
@@ -602,6 +611,7 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
                             nodeInputs={promptJson[node.nid].inputs}
                             availableLoras={availableLoras}
                             autoRanges={loraRanges}
+                            loraTriggers={loraTriggers}
                             onReplaceNodeInputs={(nextInputs) => replaceNodeInputs(node.nid, nextInputs)}
                           />
                         ) : (

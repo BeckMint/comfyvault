@@ -97,7 +97,11 @@ export const api = {
       randomize_seed: boolean;
       batch_count: number;
     }
-  ) => req<{ ok: boolean; prompt_ids: string[] }>(`/api/assets/${assetId}/remix`, { method: "POST", body: JSON.stringify(payload) }),
+  ) =>
+    req<{ ok: boolean; prompt_ids: string[]; injected_triggers?: string[] }>(`/api/assets/${assetId}/remix`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   saveAssetPrompt: (assetId: number, prompt_json: Record<string, any>) =>
     req<{ ok: boolean }>(`/api/assets/${assetId}/save-prompt`, {
@@ -193,7 +197,11 @@ export const api = {
     randomize_seed: boolean;
     batch_count: number;
     reference_image?: string;
-  }) => req<{ ok: boolean; prompt_ids: string[] }>("/api/workflows/run", { method: "POST", body: JSON.stringify(payload) }),
+  }) =>
+    req<{ ok: boolean; prompt_ids: string[]; injected_triggers?: string[] }>("/api/workflows/run", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   uploadComfyImage: async (file: File) => {
     const fd = new FormData();
@@ -205,9 +213,29 @@ export const api = {
   },
 
   listComfyLoras: () =>
-    req<{ items: string[]; ranges: Record<string, { min: number; max: number; source?: string }> }>("/api/comfy/loras"),
+    req<{
+      items: string[];
+      ranges: Record<string, { min: number; max: number; source?: string }>;
+      triggers?: Record<string, string>;
+    }>("/api/comfy/loras"),
 
   getLoraMatrix: () => req<{ items: LoraMatrixRow[] }>("/api/loras/matrix"),
+  saveLoraConfig: (payload: {
+    lora_name: string;
+    trigger_words: string;
+    min_strength: number | null;
+    max_strength: number | null;
+    notes?: string;
+  }) =>
+    req<{ ok: boolean; item: any }>("/api/loras/configs", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteLoraConfig: (lora_name: string) =>
+    req<{ ok: boolean }>("/api/loras/configs", {
+      method: "DELETE",
+      body: JSON.stringify({ lora_name }),
+    }),
 
   listSnippets: () => req<{ items: SnippetItem[] }>("/api/snippets"),
   createSnippet: (payload: { title: string; category: string; content: string; notes?: string }) =>
