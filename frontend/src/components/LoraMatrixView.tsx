@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
-  ChevronLeft,
-  ChevronRight,
   ExternalLink,
   Globe,
   HardDrive,
@@ -14,12 +12,12 @@ import {
   Sparkles,
   Square,
   Star,
-  X,
   Zap,
 } from "lucide-react";
 import { api, formatBytes, formatTime } from "../api";
 import { useI18n } from "../i18n";
-import type { LoraMatrixRow } from "../types";
+import type { AssetListItem, LoraMatrixRow } from "../types";
+import { LightboxModal } from "./LightboxModal";
 
 interface Props {
   onSelectLora: (loraName: string) => void;
@@ -59,32 +57,12 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
   const [batchMatched, setBatchMatched] = useState(0);
   const batchCancelRef = useRef(false);
 
-  // Full-res original preview modal for sample thumbnails (double-click)
+  // Full-featured Lightbox preview for sample thumbnails (double-click)
   const [previewState, setPreviewState] = useState<{
-    loraName: string;
-    samples: LoraMatrixRow["samples"];
+    items: AssetListItem[];
     index: number;
   } | null>(null);
   const clickTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!previewState) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setPreviewState(null);
-      } else if (e.key === "ArrowLeft") {
-        setPreviewState((prev) =>
-          prev ? { ...prev, index: (prev.index - 1 + prev.samples.length) % prev.samples.length } : null
-        );
-      } else if (e.key === "ArrowRight") {
-        setPreviewState((prev) =>
-          prev ? { ...prev, index: (prev.index + 1) % prev.samples.length } : null
-        );
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [previewState]);
 
   const makeDefaultDraft = (r?: LoraMatrixRow): DraftCfg => ({
     trigger_words: r?.trigger_words || "",
@@ -695,9 +673,42 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
                               window.clearTimeout(clickTimerRef.current);
                               clickTimerRef.current = null;
                             }
+                            const lbItems: AssetListItem[] = row.samples.map((it) => ({
+                              id: it.id,
+                              rel_path: it.filename,
+                              folder: "",
+                              filename: it.filename,
+                              media_type: it.media_type === "video" ? "video" : "image",
+                              ext: it.filename.includes(".") ? "." + it.filename.split(".").pop()! : "",
+                              file_size: 0,
+                              created_at: 0,
+                              width: 0,
+                              height: 0,
+                              duration: null,
+                              fps: null,
+                              thumb_url: it.thumb_url,
+                              media_url: `/api/media/${it.id}`,
+                              comfy_version: null,
+                              workflow_hash: null,
+                              workflow_name: null,
+                              recipe_hash: null,
+                              recipe_count: 1,
+                              base_model: null,
+                              primary_prompt: "",
+                              loras: [{ name: row.lora_name, strength_model: it.strength_model, enabled: true }],
+                              seed: null,
+                              steps: null,
+                              cfg: null,
+                              sampler: null,
+                              rating: it.rating,
+                              flag: it.flag as "" | "pick" | "reject",
+                              notes: "",
+                              parent_id: null,
+                              is_hidden: 0,
+                              tags: [],
+                            }));
                             setPreviewState({
-                              loraName: row.lora_name,
-                              samples: row.samples,
+                              items: lbItems,
                               index: sIdx,
                             });
                           }}
@@ -728,109 +739,44 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
         )}
       </div>
 
-      {/* Full-Resolution Original Preview Modal */}
-      {previewState && (() => {
-        const cur = previewState.samples[previewState.index];
-        if (!cur) return null;
-        const mediaUrl = `/api/media/${cur.id}`;
-        const hasMulti = previewState.samples.length > 1;
-        return (
-          <div
-            className="fixed inset-0 z-50 bg-black/90 flex flex-col"
-            onClick={() => setPreviewState(null)}
-          >
-            <div
-              className="h-12 px-4 border-b border-zinc-800/80 bg-[#0d1018]/90 flex items-center justify-between gap-3 shrink-0"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center gap-2.5 min-w-0 text-xs">
-                <span className="font-semibold text-zinc-100 truncate">{cur.filename}</span>
-                <span className="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-500/35 text-purple-200 font-mono text-[11px] shrink-0">
-                  {previewState.loraName.split(/[\\/]/).pop()} · {cur.strength_model}
-                </span>
-                {hasMulti && (
-                  <span className="text-zinc-500 font-mono shrink-0">
-                    {previewState.index + 1} / {previewState.samples.length}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const id = cur.id;
-                    setPreviewState(null);
-                    onSelectAssetId(id);
-                  }}
-                  className="px-2.5 py-1 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/45 border border-indigo-500/40 text-xs text-indigo-200 flex items-center gap-1"
-                >
-                  {t("在资产库中查看详情", "Inspect in Gallery")}
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewState(null)}
-                  className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 min-h-0 relative flex items-center justify-center p-4">
-              {hasMulti && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPreviewState((prev) =>
-                      prev ? { ...prev, index: (prev.index - 1 + prev.samples.length) % prev.samples.length } : null
-                    );
-                  }}
-                  className="absolute left-4 z-10 p-2.5 rounded-full bg-black/65 hover:bg-indigo-600/80 border border-zinc-700 text-white transition-colors"
-                >
-                  <ChevronLeft className="w-5 h-5" />
-                </button>
-              )}
-
-              {cur.media_type === "video" ? (
-                <video
-                  key={mediaUrl}
-                  src={mediaUrl}
-                  controls
-                  autoPlay
-                  playsInline
-                  onClick={(e) => e.stopPropagation()}
-                  className="max-w-full max-h-full rounded-xl shadow-2xl object-contain"
-                />
-              ) : (
-                <img
-                  key={mediaUrl}
-                  src={mediaUrl}
-                  alt={cur.filename}
-                  onClick={(e) => e.stopPropagation()}
-                  className="max-w-full max-h-full rounded-xl shadow-2xl object-contain select-none"
-                />
-              )}
-
-              {hasMulti && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPreviewState((prev) =>
-                      prev ? { ...prev, index: (prev.index + 1) % prev.samples.length } : null
-                    );
-                  }}
-                  className="absolute right-4 z-10 p-2.5 rounded-full bg-black/65 hover:bg-indigo-600/80 border border-zinc-700 text-white transition-colors"
-                >
-                  <ChevronRight className="w-5 h-5" />
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      })()}
+      {/* Full-Featured Lightbox Modal (same zoom, pan, rotate, flip controls as Gallery) */}
+      {previewState && (
+        <LightboxModal
+          items={previewState.items}
+          currentIndex={previewState.index}
+          onChangeIndex={(idx) => setPreviewState((prev) => (prev ? { ...prev, index: idx } : null))}
+          onClose={() => setPreviewState(null)}
+          onAssetTransformed={(info) => {
+            setRows((prev) =>
+              prev.map((r) => ({
+                ...r,
+                samples: r.samples.map((s) =>
+                  s.id === info.id ? { ...s, thumb_url: info.thumb_url } : s
+                ),
+              }))
+            );
+            setPreviewState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    items: prev.items.map((it) =>
+                      it.id === info.id
+                        ? {
+                            ...it,
+                            width: info.width,
+                            height: info.height,
+                            file_size: info.file_size,
+                            thumb_url: info.thumb_url,
+                            media_url: info.media_url,
+                          }
+                        : it
+                    ),
+                  }
+                : null
+            );
+          }}
+        />
+      )}
     </div>
   );
 };
