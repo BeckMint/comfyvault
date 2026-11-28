@@ -206,7 +206,7 @@ export const PowerLoraEditor: React.FC<Props> = ({
     setTriggerDraft(curTrig);
   };
 
-  const saveConfig = async (loraName: string) => {
+  const saveConfig = async (idx: number, loraName: string) => {
     const mn = Number(rangeMinDraft);
     const mx = Number(rangeMaxDraft);
     if (Number.isNaN(mn) || Number.isNaN(mx) || mx < mn) return;
@@ -248,6 +248,12 @@ export const PowerLoraEditor: React.FC<Props> = ({
       } catch {}
       return next;
     });
+    // Clamp current row strength into the newly saved [mn, mx] range so e.g. 1~1 immediately sets strength to 1
+    const curItem = loraList[idx];
+    if (curItem && (curItem.strength < mn || curItem.strength > mx)) {
+      const clamped = Math.round(Math.min(mx, Math.max(mn, curItem.strength)) * 100) / 100;
+      updateAt(idx, { strength: clamped });
+    }
     setEditingRangeLora(null);
   };
 
@@ -395,7 +401,7 @@ export const PowerLoraEditor: React.FC<Props> = ({
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
-                        saveConfig(item.lora);
+                        saveConfig(idx, item.lora);
                       }
                     }}
                     placeholder={t("启用时自动插入在 ------ 之后（留空则清除）", "Auto-injected after ------ when enabled (leave empty to clear)")}
@@ -413,7 +419,7 @@ export const PowerLoraEditor: React.FC<Props> = ({
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
-                          saveConfig(item.lora);
+                          saveConfig(idx, item.lora);
                         }
                       }}
                       className="w-20 h-6 px-1.5 rounded bg-[#0a0d16] border border-zinc-700 text-xs font-mono text-zinc-100"
@@ -427,7 +433,7 @@ export const PowerLoraEditor: React.FC<Props> = ({
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
-                          saveConfig(item.lora);
+                          saveConfig(idx, item.lora);
                         }
                       }}
                       className="w-20 h-6 px-1.5 rounded bg-[#0a0d16] border border-zinc-700 text-xs font-mono text-zinc-100"
@@ -444,7 +450,7 @@ export const PowerLoraEditor: React.FC<Props> = ({
                     <button
                       type="button"
                       disabled={savingConfig}
-                      onClick={() => saveConfig(item.lora)}
+                      onClick={() => saveConfig(idx, item.lora)}
                       className="px-2.5 h-6 rounded bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-[11px] font-medium"
                     >
                       {savingConfig ? t("保存中...", "Saving...") : t("保存到数据库", "Save to DB")}
