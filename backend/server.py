@@ -847,7 +847,7 @@ class VaultApp:
         except Exception:
             pass
 
-        if items is None:
+        if not items:
             # 2. Fallback: scan all configured LoRA dirs (default + extra_model_paths.yaml)
             def _scan_local_loras() -> list:
                 seen_lower = set()
@@ -869,6 +869,24 @@ class VaultApp:
         ranges = await asyncio.to_thread(self._detect_lora_ranges_sync, items)
         cfg_lookup = await asyncio.to_thread(self.db.get_lora_configs_lookup)
         triggers: Dict[str, str] = {}
+        # First seed triggers & DB ranges from every DB config (works even if ComfyUI is offline or item path differs)
+        for key, cfg in cfg_lookup.items():
+            if not cfg:
+                continue
+            tw_s = str(cfg.get("trigger_words") or "").strip()
+            if tw_s:
+                triggers[key] = tw_s
+                base_k = key.split("/")[-1]
+                if base_k:
+                    triggers[base_k] = tw_s
+            cmin = cfg.get("min_strength")
+            cmax = cfg.get("max_strength")
+            if cmin is not None and cmax is not None and float(cmax) > float(cmin):
+                rng_obj = {"min": float(cmin), "max": float(cmax), "source": "db"}
+                ranges[key] = rng_obj
+                base_k = key.split("/")[-1]
+                if base_k:
+                    ranges[base_k] = rng_obj
         for item in items:
             norm = str(item).replace("\\", "/").strip().lower()
             base = norm.split("/")[-1]
@@ -876,12 +894,19 @@ class VaultApp:
             if not cfg:
                 continue
             if cfg.get("trigger_words"):
-                triggers[item] = str(cfg["trigger_words"])
-                triggers[norm] = str(cfg["trigger_words"])
+                tw_s = str(cfg["trigger_words"])
+                triggers[item] = tw_s
+                triggers[norm] = tw_s
+                if base:
+                    triggers[base] = tw_s
             cmin = cfg.get("min_strength")
             cmax = cfg.get("max_strength")
             if cmin is not None and cmax is not None and float(cmax) > float(cmin):
-                ranges[item] = {"min": float(cmin), "max": float(cmax), "source": "db"}
+                rng_obj = {"min": float(cmin), "max": float(cmax), "source": "db"}
+                ranges[item] = rng_obj
+                ranges[norm] = rng_obj
+                if base:
+                    ranges[base] = rng_obj
         return web.json_response({"items": items, "ranges": ranges, "triggers": triggers})
 
     async def handle_get_settings(self, request: web.Request) -> web.Response:

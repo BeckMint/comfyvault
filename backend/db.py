@@ -1230,17 +1230,39 @@ class VaultDB:
         return [dict(r) for r in rows]
 
     def get_lora_configs_lookup(self) -> Dict[str, Dict[str, Any]]:
-        """Build lookup map supporting both normalized full relative path and lowercase basename."""
-        rows = self.list_lora_configs()
+        """Build lookup map supporting both normalized full relative path and lowercase basename.
+        Merges sibling rows sharing the same filename basename (e.g. after moving a LoRA into Krea2/)
+        so newer edits or non-empty trigger words are never shadowed by an older path entry.
+        """
+        rows = self.list_lora_configs()  # ordered by updated_at DESC
+        by_base: Dict[str, Dict[str, Any]] = {}
         lookup: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             key = self._norm_lora_key(r["lora_name"])
             if not key:
                 continue
-            lookup[key] = r
             base = key.split("/")[-1]
-            if base and base not in lookup:
-                lookup[base] = r
+            if base not in by_base:
+                by_base[base] = dict(r)
+            else:
+                cur = by_base[base]
+                if not (cur.get("trigger_words") or "").strip() and (r.get("trigger_words") or "").strip():
+                    cur["trigger_words"] = r["trigger_words"]
+                if cur.get("min_strength") is None and r.get("min_strength") is not None:
+                    cur["min_strength"] = r["min_strength"]
+                if cur.get("max_strength") is None and r.get("max_strength") is not None:
+                    cur["max_strength"] = r["max_strength"]
+                if not (cur.get("notes") or "").strip() and (r.get("notes") or "").strip():
+                    cur["notes"] = r["notes"]
+        for r in rows:
+            key = self._norm_lora_key(r["lora_name"])
+            if not key:
+                continue
+            base = key.split("/")[-1]
+            merged = by_base.get(base, r)
+            lookup[key] = merged
+            if base:
+                lookup[base] = merged
         return lookup
 
     def upsert_lora_config(
@@ -1255,7 +1277,12 @@ class VaultDB:
         if not norm:
             raise ValueError("lora_name required")
         display = str(lora_name).replace("\\", "/").strip()
+        tw_clean = (trigger_words or "").strip()
+        mn_val = float(min_strength) if min_strength is not None else None
+        mx_val = float(max_strength) if max_strength is not None else None
+        notes_clean = (notes or "").strip()
         now = time.time()
+        base = norm.split("/")[-1]
         with self._write_lock:
             conn = self._conn()
             conn.execute(
@@ -1270,16 +1297,18 @@ class VaultDB:
                     notes=excluded.notes,
                     updated_at=excluded.updated_at
                 """,
-                (
-                    norm,
-                    display,
-                    (trigger_words or "").strip(),
-                    float(min_strength) if min_strength is not None else None,
-                    float(max_strength) if max_strength is not None else None,
-                    (notes or "").strip(),
-                    now,
-                ),
+                (norm, display, tw_clean, mn_val, mx_val, notes_clean, now),
             )
+            # Keep any sibling path rows sharing the same filename basename in sync (e.g. foo.safetensors <-> krea2/foo.safetensors)
+            if base:
+                conn.execute(
+                    """
+                    UPDATE lora_configs
+                    SET trigger_words = ?, min_strength = ?, max_strength = ?, updated_at = ?
+                    WHERE lora_name != ? AND (lora_name = ? OR lora_name LIKE ?)
+                    """,
+                    (tw_clean, mn_val, mx_val, now, norm, base, f"%/{base}"),
+                )
             conn.commit()
             row = conn.execute(
                 "SELECT lora_name, display_name, trigger_words, min_strength, max_strength, notes, updated_at FROM lora_configs WHERE lora_name = ?",
