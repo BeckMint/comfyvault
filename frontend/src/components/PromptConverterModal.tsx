@@ -1135,23 +1135,53 @@ export const PromptConverterModal: React.FC<Props> = ({
               className="px-4 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 disabled:opacity-40 text-xs font-semibold text-zinc-100 flex items-center gap-1.5"
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              {referenceImage ? t("仅反推预览", "Reverse & Preview") : t("仅转换预览", "Convert & Preview")}
-            </button>
-            <button
-              type="button"
-              disabled={converting || (!sourceText.trim() && !referenceImage) || !selectedWfPath}
-              onClick={() => handleConvert(true)}
-              className="px-5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-semibold text-white flex items-center gap-1.5"
-            >
-              {converting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
-              {converting
+              {result
                 ? referenceImage
-                  ? t("反推中...", "Analyzing...")
-                  : t("转换中...", "Converting...")
+                  ? t("重新反推", "Re-analyze")
+                  : t("重新转换", "Re-convert")
                 : referenceImage
-                ? t("反推并填入工作流", "Reverse & Fill Workflow")
-                : t("转换并填入工作流", "Convert & Fill Workflow")}
+                ? t("仅反推预览", "Reverse & Preview")
+                : t("仅转换预览", "Convert & Preview")}
             </button>
+            {result && result.final_prompt.trim() && !converting ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onApplyToWorkflow({
+                    workflowPath: result.workflow_path,
+                    nodeId: result.target_node_id,
+                    inputKey: result.target_input_key,
+                    text: result.final_prompt,
+                    sourcePrompt: sourceText.trim() || undefined,
+                    imageWidth: referenceDims?.width,
+                    imageHeight: referenceDims?.height,
+                    referenceImageName: result.reference_image || undefined,
+                    coverageLevel: result.coverage_level || undefined,
+                    coverageLabel: t(result.coverage_label_zh || "", result.coverage_label_en || "") || undefined,
+                    negativeGuard: result.negative_guard || undefined,
+                  })
+                }
+                className="px-5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white flex items-center gap-1.5"
+              >
+                {t("直接填入工作流", "Fill into Workflow")} <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={converting || (!sourceText.trim() && !referenceImage) || !selectedWfPath}
+                onClick={() => handleConvert(true)}
+                className="px-5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-semibold text-white flex items-center gap-1.5"
+              >
+                {converting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+                {converting
+                  ? referenceImage
+                    ? t("反推中...", "Analyzing...")
+                    : t("转换中...", "Converting...")
+                  : referenceImage
+                  ? t("反推并填入工作流", "Reverse & Fill Workflow")
+                  : t("转换并填入工作流", "Convert & Fill Workflow")}
+              </button>
+            )}
           </div>
         </div>
       </div>
