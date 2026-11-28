@@ -29,6 +29,7 @@ export interface WorkflowPrefillPayload {
   nodeId?: string;
   inputKey?: string;
   text: string;
+  sourcePrompt?: string;
   imageWidth?: number;
   imageHeight?: number;
   referenceImageName?: string;
@@ -78,20 +79,7 @@ export const PromptConverterModal: React.FC<Props> = ({
   onToast,
 }) => {
   const { t } = useI18n();
-  const [sourceText, setSourceText] = useState(() => {
-    if (initialSourceText) return initialSourceText;
-    try {
-      return localStorage.getItem("comfyvault_converter_last_source") || "";
-    } catch {
-      return "";
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("comfyvault_converter_last_source", sourceText);
-    } catch {}
-  }, [sourceText]);
+  const [sourceText, setSourceText] = useState(initialSourceText);
   const [referenceImage, setReferenceImage] = useState<File | null>(null);
   const [referencePreviewUrl, setReferencePreviewUrl] = useState<string | null>(null);
   const [referenceDims, setReferenceDims] = useState<{ width: number; height: number } | null>(null);
@@ -412,6 +400,7 @@ export const PromptConverterModal: React.FC<Props> = ({
           nodeId: res.target_node_id,
           inputKey: res.target_input_key,
           text: res.final_prompt,
+          sourcePrompt: sourceText.trim() || undefined,
           imageWidth: referenceDims?.width,
           imageHeight: referenceDims?.height,
           referenceImageName: res.reference_image || undefined,
@@ -1073,6 +1062,7 @@ export const PromptConverterModal: React.FC<Props> = ({
                           nodeId: result.target_node_id,
                           inputKey: result.target_input_key,
                           text: result.final_prompt,
+                          sourcePrompt: sourceText.trim() || undefined,
                           imageWidth: referenceDims?.width,
                           imageHeight: referenceDims?.height,
                           referenceImageName: result.reference_image || undefined,

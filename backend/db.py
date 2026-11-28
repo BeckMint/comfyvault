@@ -283,6 +283,9 @@ class VaultDB:
             if "reference_image" not in cols:
                 conn.execute("ALTER TABLE assets ADD COLUMN reference_image TEXT")
                 conn.commit()
+            if "source_prompt" not in cols:
+                conn.execute("ALTER TABLE assets ADD COLUMN source_prompt TEXT")
+                conn.commit()
             conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_family ON assets(is_deleted, model_family)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_hidden ON assets(is_deleted, is_hidden)")
             conn.commit()
@@ -345,6 +348,9 @@ class VaultDB:
                 reference_image = record.get("reference_image")
                 if not reference_image and existing:
                     reference_image = existing["reference_image"]
+                source_prompt = record.get("source_prompt")
+                if not source_prompt and existing:
+                    source_prompt = existing["source_prompt"]
 
                 # Guard against disk re-scans (e.g. lossless WebP saved without EXIF prompt metadata)
                 # wiping out rich prompt/LoRA/model metadata previously captured from ComfyUI /history!
@@ -368,6 +374,7 @@ class VaultDB:
                             gen_duration_sec=COALESCE(?, gen_duration_sec),
                             parent_id=COALESCE(?, parent_id),
                             reference_image=COALESCE(?, reference_image),
+                            source_prompt=COALESCE(?, source_prompt),
                             is_deleted=0
                         WHERE id=?
                         """,
@@ -389,6 +396,7 @@ class VaultDB:
                             gen_dur,
                             parent_id,
                             reference_image,
+                            source_prompt,
                             asset_id,
                         ),
                     )
@@ -433,6 +441,7 @@ class VaultDB:
                     params.get("scheduler"),
                     parent_id,
                     reference_image,
+                    source_prompt,
                 )
 
                 if existing:
@@ -453,6 +462,7 @@ class VaultDB:
                             seed=?, steps=?, cfg=?, sampler=?, scheduler=?,
                             parent_id=COALESCE(?, parent_id),
                             reference_image=COALESCE(?, reference_image),
+                            source_prompt=COALESCE(?, source_prompt),
                             is_deleted=0
                         WHERE id=?
                         """,
@@ -469,8 +479,8 @@ class VaultDB:
                             primary_prompt, all_prompts_text, prompts_json, models_json,
                             loras_json, params_json, seed_targets_json, param_targets_json,
                             raw_prompt_json, raw_workflow_json,
-                            seed, steps, cfg, sampler, scheduler, parent_id, reference_image
-                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            seed, steps, cfg, sampler, scheduler, parent_id, reference_image, source_prompt
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """,
                         vals,
                     )
@@ -980,6 +990,7 @@ class VaultDB:
             "reference_image": r["reference_image"],
             "reference_image_url": ref_images[0]["url"] if ref_images else None,
             "reference_images": ref_images,
+            "source_prompt": r["source_prompt"],
             "comfy_version": r["comfy_version"],
             "gen_duration_sec": r["gen_duration_sec"],
             "workflow_hash": r["workflow_hash"],

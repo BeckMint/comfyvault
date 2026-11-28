@@ -107,6 +107,7 @@ class ComfyBridge:
         self._prompt_node_titles: Dict[str, Dict[str, str]] = {}
         self._lineage_map: Dict[str, int] = {}
         self._ref_image_map: Dict[str, str] = {}
+        self._source_prompt_map: Dict[str, str] = {}
         self._load_pending_meta()
         self._node_started_at: Optional[float] = None
         self._last_step_at: Optional[float] = None
@@ -135,6 +136,8 @@ class ComfyBridge:
                         self._lineage_map = {str(k): int(v) for k, v in data["lineage"].items()}
                     if isinstance(data.get("ref_images"), dict):
                         self._ref_image_map = {str(k): str(v) for k, v in data["ref_images"].items()}
+                    if isinstance(data.get("source_prompts"), dict):
+                        self._source_prompt_map = {str(k): str(v) for k, v in data["source_prompts"].items()}
         except Exception:
             pass
 
@@ -147,9 +150,19 @@ class ComfyBridge:
             if len(self._ref_image_map) > 200:
                 for k in list(self._ref_image_map.keys())[:-200]:
                     self._ref_image_map.pop(k, None)
+            if len(self._source_prompt_map) > 200:
+                for k in list(self._source_prompt_map.keys())[:-200]:
+                    self._source_prompt_map.pop(k, None)
             _PENDING_META_FILE.parent.mkdir(parents=True, exist_ok=True)
             _PENDING_META_FILE.write_text(
-                json.dumps({"lineage": self._lineage_map, "ref_images": self._ref_image_map}, ensure_ascii=False),
+                json.dumps(
+                    {
+                        "lineage": self._lineage_map,
+                        "ref_images": self._ref_image_map,
+                        "source_prompts": self._source_prompt_map,
+                    },
+                    ensure_ascii=False,
+                ),
                 encoding="utf-8",
             )
         except Exception:
@@ -611,7 +624,8 @@ class ComfyBridge:
             gen_duration = round(time.time() - started, 2)
         parent_id = self._lineage_map.pop(prompt_id, None)
         ref_image = self._ref_image_map.pop(prompt_id, None)
-        if parent_id is not None or ref_image is not None:
+        src_prompt = self._source_prompt_map.pop(prompt_id, None)
+        if parent_id is not None or ref_image is not None or src_prompt is not None:
             self._save_pending_meta()
 
         outputs = entry.get("outputs") or {}
@@ -636,6 +650,7 @@ class ComfyBridge:
                             "gen_duration_sec": gen_duration,
                             "parent_id": parent_id,
                             "reference_image": ref_image,
+                            "source_prompt": src_prompt,
                             "prompt_json": prompt_json,
                             "workflow_json": workflow_json,
                         }
@@ -652,6 +667,7 @@ class ComfyBridge:
         workflow_json: Optional[Dict[str, Any]] = None,
         parent_id: Optional[int] = None,
         reference_image: Optional[str] = None,
+        source_prompt: Optional[str] = None,
     ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "prompt": prompt_json,
@@ -692,7 +708,9 @@ class ComfyBridge:
                         self._lineage_map[pid] = parent_id
                     if reference_image:
                         self._ref_image_map[pid] = reference_image
-                    if parent_id or reference_image:
+                    if source_prompt:
+                        self._source_prompt_map[pid] = source_prompt
+                    if parent_id or reference_image or source_prompt:
                         self._save_pending_meta()
                 return body
 
@@ -728,6 +746,7 @@ class ComfyBridge:
         randomize_seed: bool = True,
         batch_count: int = 1,
         reference_image: Optional[str] = None,
+        source_prompt: Optional[str] = None,
     ) -> List[str]:
         """Submit a pre-wired workflow prompt with user-edited node inputs to ComfyUI."""
         batch_count = max(1, min(8, int(batch_count)))
@@ -742,7 +761,13 @@ class ComfyBridge:
                         for k, v in list(inputs.items()):
                             if k.lower() in ("seed", "noise_seed", "seed_num", "random_seed") and isinstance(v, (int, float)):
                                 inputs[k] = seed_val
-            res = await self.submit_prompt(run_prompt, workflow_json, parent_id=None, reference_image=reference_image)
+            res = await self.submit_prompt(
+                run_prompt,
+                workflow_json,
+                parent_id=None,
+                reference_image=reference_image,
+                source_prompt=source_prompt,
+            )
             if res.get("prompt_id"):
                 prompt_ids.append(res["prompt_id"])
         return prompt_ids
@@ -775,7 +800,11 @@ class ComfyBridge:
                             if k.lower() in ("seed", "noise_seed", "seed_num", "random_seed") and isinstance(v, (int, float)):
                                 inputs[k] = new_seed
             res = await self.submit_prompt(
-                patched, raw_workflow, parent_id=asset_id, reference_image=detail.get("reference_image")
+                patched,
+                raw_workflow,
+                parent_id=asset_id,
+                reference_image=detail.get("reference_image"),
+                source_prompt=detail.get("source_prompt"),
             )
             if res.get("prompt_id"):
                 prompt_ids.append(res["prompt_id"])
@@ -791,6 +820,7 @@ class ComfyBridge:
         param_edits: Optional[Dict[str, Any]] = None,
         randomize_seed: bool = True,
         batch_count: int = 1,
+        source_prompt: Optional[str] = None,
     ) -> List[str]:
         """Non-destructively patch an asset's prompt JSON and queue new generation(s) in ComfyUI."""
         detail = self.db.get_asset_detail(asset_id)
@@ -877,7 +907,11 @@ class ComfyBridge:
                                 inputs[k] = seed_val
 
             res = await self.submit_prompt(
-                run_prompt, raw_workflow, parent_id=asset_id, reference_image=detail.get("reference_image")
+                run_prompt,
+                raw_workflow,
+                parent_id=asset_id,
+                reference_image=detail.get("reference_image"),
+                source_prompt=source_prompt or detail.get("source_prompt"),
             )
             if res.get("prompt_id"):
                 prompt_ids.append(res["prompt_id"])

@@ -465,6 +465,35 @@ export const AssetDetailDrawer: React.FC<Props> = ({
             </div>
           </div>
 
+          {/* Original Pre-Conversion Source Prompt */}
+          {detail.source_prompt && (
+            <section className="space-y-1.5">
+              <div className="rounded-xl bg-[#151925] border border-amber-500/35 overflow-hidden">
+                <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium border bg-amber-500/15 border-amber-500/40 text-amber-300 shrink-0">
+                      {t("转换前原提示词", "Original Prompt Idea")}
+                    </span>
+                    <span className="text-[11px] text-zinc-400 truncate">
+                      {t("可复制修改后再次转换", "Copy & tweak to re-convert")}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyText(detail.source_prompt || "", "source-prompt")}
+                    className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-amber-600 text-[11px] text-zinc-200 flex items-center gap-1 transition-colors shrink-0"
+                  >
+                    {copiedKey === "source-prompt" ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                    {t("复制", "Copy")}
+                  </button>
+                </div>
+                <pre className="p-3 text-xs text-amber-100/90 whitespace-pre-wrap break-words font-sans leading-relaxed max-h-40 overflow-y-auto select-text">
+                  {detail.source_prompt}
+                </pre>
+              </div>
+            </section>
+          )}
+
           {/* Multi-Node Prompts */}
           <section className="space-y-2">
             <div className="flex items-center justify-between">

@@ -103,6 +103,7 @@ export interface AssetSibling {
 
 export interface AssetDetail extends Omit<AssetListItem, "loras"> {
   gen_duration_sec: number | null;
+  source_prompt?: string | null;
   recipe_note: { title: string; notes: string };
   prompts: PromptNodeEntry[];
   models: ModelNodeEntry[];

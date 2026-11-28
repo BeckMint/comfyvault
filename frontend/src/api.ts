@@ -96,6 +96,7 @@ export const api = {
       param_edits?: Record<string, unknown>;
       randomize_seed: boolean;
       batch_count: number;
+      source_prompt?: string;
     }
   ) =>
     req<{ ok: boolean; prompt_ids: string[]; injected_triggers?: string[] }>(`/api/assets/${assetId}/remix`, {
@@ -197,6 +198,7 @@ export const api = {
     randomize_seed: boolean;
     batch_count: number;
     reference_image?: string;
+    source_prompt?: string;
   }) =>
     req<{ ok: boolean; prompt_ids: string[]; injected_triggers?: string[] }>("/api/workflows/run", {
       method: "POST",

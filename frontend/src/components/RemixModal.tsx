@@ -144,6 +144,7 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
   );
   const [showSnippets, setShowSnippets] = useState(false);
   const [uploadedPreviews, setUploadedPreviews] = useState<Record<string, string>>({});
+  const [linkedSourcePrompt, setLinkedSourcePrompt] = useState<string | null>(detail.source_prompt || null);
 
   useEffect(() => {
     setLoadingCtx(true);
@@ -273,6 +274,7 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
         prompt_json: promptJson,
         randomize_seed: randomizeSeed,
         batch_count: batchCount,
+        source_prompt: linkedSourcePrompt || undefined,
       });
       const trigNote =
         res.injected_triggers && res.injected_triggers.length > 0
@@ -894,7 +896,10 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
           currentText={aiWriterTarget.currentText}
           nodeLabel={aiWriterTarget.label}
           onClose={() => setAiWriterTarget(null)}
-          onInsertText={(text) => updateInput(aiWriterTarget.nid, aiWriterTarget.key, text)}
+          onInsertText={(text, srcPrompt) => {
+            updateInput(aiWriterTarget.nid, aiWriterTarget.key, text);
+            if (srcPrompt) setLinkedSourcePrompt(srcPrompt);
+          }}
           onToast={(msg, tone) => (tone === "err" ? onError(msg) : onSubmitted(msg))}
         />
       )}

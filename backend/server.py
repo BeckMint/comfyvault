@@ -427,6 +427,7 @@ class VaultApp:
             injected: list = []
             if isinstance(p_override, dict):
                 p_override, injected = await asyncio.to_thread(self._inject_lora_triggers_sync, p_override)
+            src_prompt = str(body.get("source_prompt") or "").strip() or None
             pids = await self.bridge.remix_asset(
                 asset_id,
                 prompt_json_override=p_override,
@@ -435,6 +436,7 @@ class VaultApp:
                 param_edits=body.get("param_edits"),
                 randomize_seed=bool(body.get("randomize_seed", True)),
                 batch_count=int(body.get("batch_count", 1)),
+                source_prompt=src_prompt,
             )
             return web.json_response({"ok": True, "prompt_ids": pids, "injected_triggers": injected})
         except Exception as e:
@@ -633,6 +635,7 @@ class VaultApp:
             ref_img = str(body.get("reference_image") or "").strip() or None
             if ref_img:
                 ref_img = Path(ref_img).name
+            src_prompt = str(body.get("source_prompt") or "").strip() or None
             prompt_to_run, injected = await asyncio.to_thread(self._inject_lora_triggers_sync, prompt_json)
             pids = await self.bridge.run_custom_prompt(
                 prompt_to_run,
@@ -640,6 +643,7 @@ class VaultApp:
                 randomize_seed=bool(body.get("randomize_seed", True)),
                 batch_count=int(body.get("batch_count", 1)),
                 reference_image=ref_img,
+                source_prompt=src_prompt,
             )
             return web.json_response({"ok": True, "prompt_ids": pids, "injected_triggers": injected})
         except Exception as e:

@@ -257,6 +257,7 @@ export const WorkflowCreateModal: React.FC<Props> = ({
   const [focusedField, setFocusedField] = useState<{ nid: string; key: string } | null>(null);
   const [uploadedPreviews, setUploadedPreviews] = useState<Record<string, string>>({});
   const [linkedRefImage, setLinkedRefImage] = useState<string | null>(initialPrefill?.referenceImageName || null);
+  const [linkedSourcePrompt, setLinkedSourcePrompt] = useState<string | null>(initialPrefill?.sourcePrompt || null);
   const [aiWriterTarget, setAiWriterTarget] = useState<{
     nid: string;
     key: string;
@@ -391,8 +392,9 @@ export const WorkflowCreateModal: React.FC<Props> = ({
 
   const selectFile = async (filePath: string, prefill?: WorkflowPrefillPayload | null) => {
     setSelectedPath(filePath);
-    // Always reset linked reference image when switching workflows unless explicitly prefilled
+    // Always reset linked reference image & source prompt when switching workflows unless explicitly prefilled
     setLinkedRefImage(prefill?.referenceImageName || null);
+    setLinkedSourcePrompt(prefill?.sourcePrompt || null);
     setLoadingWf(true);
     try {
       const res = await api.loadWorkflowFile(filePath);
@@ -610,6 +612,7 @@ export const WorkflowCreateModal: React.FC<Props> = ({
         randomize_seed: randomizeSeed,
         batch_count: batchCount,
         reference_image: linkedRefImage || undefined,
+        source_prompt: linkedSourcePrompt || undefined,
       });
       const trigNote =
         res.injected_triggers && res.injected_triggers.length > 0
@@ -1328,7 +1331,10 @@ export const WorkflowCreateModal: React.FC<Props> = ({
           currentText={aiWriterTarget.currentText}
           nodeLabel={aiWriterTarget.label}
           onClose={() => setAiWriterTarget(null)}
-          onInsertText={(text) => updateInput(aiWriterTarget.nid, aiWriterTarget.key, text)}
+          onInsertText={(text, srcPrompt) => {
+            updateInput(aiWriterTarget.nid, aiWriterTarget.key, text);
+            if (srcPrompt) setLinkedSourcePrompt(srcPrompt);
+          }}
           onToast={(msg, tone) => (tone === "err" ? onError(msg) : onSubmitted(msg))}
         />
       )}

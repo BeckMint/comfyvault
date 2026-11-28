@@ -22,7 +22,7 @@ export interface InlinePromptWriterProps {
   currentText?: string;
   nodeLabel?: string;
   onClose: () => void;
-  onInsertText?: (text: string) => void;
+  onInsertText?: (text: string, sourcePrompt?: string) => void;
   onToast: (msg: string, tone?: "ok" | "err") => void;
 }
 
@@ -229,48 +229,9 @@ export const InlinePromptWriterModal: React.FC<InlinePromptWriterProps> = ({
   const [attachFirstFrame, setAttachFirstFrame] = useState<boolean>(Boolean(detected.firstFrameImage));
   const [showWindow, setShowWindow] = useState<boolean>(false);
 
-  const draftKey = useMemo(
-    () => `${workflowName || "default"}::${nodeLabel || "prompt"}`,
-    [workflowName, nodeLabel]
-  );
-
-  const loadDraft = (): { idea: string; output: string } => {
-    try {
-      const raw = localStorage.getItem("comfyvault_inline_writer_drafts_v1");
-      const map = raw ? JSON.parse(raw) : {};
-      const entry = map && typeof map === "object" ? map[draftKey] : null;
-      if (entry && typeof entry === "object") {
-        return {
-          idea: typeof entry.idea === "string" ? entry.idea : "",
-          output: typeof entry.output === "string" ? entry.output : "",
-        };
-      }
-    } catch {}
-    return { idea: "", output: "" };
-  };
-
-  const saveDraft = (idea: string, output: string) => {
-    try {
-      const raw = localStorage.getItem("comfyvault_inline_writer_drafts_v1");
-      const map = raw ? JSON.parse(raw) : {};
-      const nextMap = map && typeof map === "object" ? map : {};
-      nextMap[draftKey] = { idea, output, updatedAt: Date.now() };
-      const keys = Object.keys(nextMap);
-      if (keys.length > 120) {
-        for (const k of keys.slice(0, keys.length - 100)) delete nextMap[k];
-      }
-      localStorage.setItem("comfyvault_inline_writer_drafts_v1", JSON.stringify(nextMap));
-    } catch {}
-  };
-
-  const initialDraft = useMemo(loadDraft, [draftKey]);
-  const [ideaText, setIdeaText] = useState<string>(initialDraft.idea);
-  const [outputText, setOutputText] = useState<string>(initialDraft.output);
+  const [ideaText, setIdeaText] = useState<string>("");
+  const [outputText, setOutputText] = useState<string>("");
   const [copied, setCopied] = useState<boolean>(false);
-
-  useEffect(() => {
-    saveDraft(ideaText, outputText);
-  }, [ideaText, outputText, draftKey]);
 
   const [generating, setGenerating] = useState<boolean>(false);
   const [openingLogin, setOpeningLogin] = useState<boolean>(false);
@@ -420,10 +381,11 @@ export const InlinePromptWriterModal: React.FC<InlinePromptWriterProps> = ({
 
   const handleApplyToBox = (mode: "replace" | "below_divider") => {
     if (!onInsertText || !outputText.trim()) return;
+    const src = ideaText.trim() || undefined;
     if (mode === "below_divider" && dividerInfo.hasDivider && dividerInfo.fixedPrefix) {
-      onInsertText(dividerInfo.fixedPrefix.trimEnd() + "\n\n" + outputText.trim());
+      onInsertText(dividerInfo.fixedPrefix.trimEnd() + "\n\n" + outputText.trim(), src);
     } else {
-      onInsertText(outputText.trim());
+      onInsertText(outputText.trim(), src);
     }
     onToast(t("已填入当前提示词框", "Applied to prompt box"), "ok");
     onClose();
