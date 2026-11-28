@@ -123,36 +123,51 @@ export const TopBar: React.FC<Props> = ({
         </div>
 
         <nav className="flex items-center bg-[#0b0d12] p-0.5 rounded-lg border border-zinc-800">
-          <button
-            type="button"
-            onClick={() => onTabChange("gallery")}
+          <a
+            href="/gallery"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                e.preventDefault();
+                onTabChange("gallery");
+              }
+            }}
             className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
               activeTab === "gallery" ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <Grid className="w-3.5 h-3.5" />
             {t("资产库", "Gallery")}
-          </button>
-          <button
-            type="button"
-            onClick={() => onTabChange("loras")}
+          </a>
+          <a
+            href="/loras"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                e.preventDefault();
+                onTabChange("loras");
+              }
+            }}
             className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
               activeTab === "loras" ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
             {t("LoRA 档案", "LoRAs")}
-          </button>
-          <button
-            type="button"
-            onClick={() => onTabChange("snippets")}
+          </a>
+          <a
+            href="/snippets"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                e.preventDefault();
+                onTabChange("snippets");
+              }
+            }}
             className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
               activeTab === "snippets" ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <BookMarked className="w-3.5 h-3.5" />
             {t("提示词库", "Prompts")}
-          </button>
+          </a>
         </nav>
       </div>
 

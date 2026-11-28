@@ -49,9 +49,38 @@ const INITIAL_FILTER: AssetFilter = {
 
 const PAGE_SIZE = 250;
 
+function tabFromPathname(pathname: string): ActiveTab {
+  const p = (pathname || "/").replace(/\/+$/, "").toLowerCase();
+  if (p === "/loras" || p.startsWith("/loras/")) return "loras";
+  if (p === "/snippets" || p.startsWith("/snippets/") || p === "/prompts" || p.startsWith("/prompts/")) return "snippets";
+  return "gallery";
+}
+
+function pathForTab(tab: ActiveTab): string {
+  if (tab === "loras") return "/loras";
+  if (tab === "snippets") return "/snippets";
+  return "/gallery";
+}
+
 export default function App() {
   const { t } = useI18n();
-  const [activeTab, setActiveTab] = useState<ActiveTab>("gallery");
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => tabFromPathname(window.location.pathname));
+
+  const navigateTab = useCallback((tab: ActiveTab) => {
+    setActiveTab(tab);
+    const target = pathForTab(tab);
+    if (window.location.pathname !== target) {
+      window.history.pushState(null, "", target);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setActiveTab(tabFromPathname(window.location.pathname));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
   const [filter, setFilter] = useState<AssetFilter>(INITIAL_FILTER);
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [cardMinWidth, setCardMinWidth] = useState(220);
@@ -367,7 +396,7 @@ export default function App() {
     <div className="h-screen w-screen flex flex-col bg-[#0b0d12] text-zinc-100 overflow-hidden">
       <TopBar
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={navigateTab}
         filter={filter}
         onFilterChange={handleFilterChange}
         onResetFilters={handleResetFilters}
@@ -610,11 +639,11 @@ export default function App() {
           <LoraMatrixView
             onSelectLora={(loraName) => {
               handleFilterChange({ lora: loraName, showDeleted: false });
-              setActiveTab("gallery");
+              navigateTab("gallery");
             }}
             onSelectAssetId={(id) => {
               setSelectedId(id);
-              setActiveTab("gallery");
+              navigateTab("gallery");
             }}
           />
         )}
