@@ -521,9 +521,9 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
                   <div className="p-3 rounded-xl bg-[#0c101a] border border-zinc-800/90 space-y-2">
                     <div className="flex flex-wrap items-end gap-2">
                       <div className="flex-1 min-w-[160px] space-y-1">
-                        <label className="text-[10px] text-zinc-400 flex items-center gap-1">
-                          <Zap className="w-3 h-3 text-amber-400" />
-                          {t("自动注入触发词（启用该 LoRA 时自动插在 ------ 之后）", "Auto Trigger Words (injected after ------ when enabled)")}
+                        <label className="text-[10px] text-zinc-400 flex items-center gap-1 whitespace-nowrap">
+                          <Zap className="w-3 h-3 text-amber-400 shrink-0" />
+                          {t("自动注入触发词（启用时自动插在 ------ 之后）", "Auto Trigger Words (inserted after ------)")}
                         </label>
                         <input
                           type="text"
