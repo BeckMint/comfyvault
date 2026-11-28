@@ -113,10 +113,13 @@ export const PowerLoraEditor: React.FC<Props> = ({
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState("");
   const [sessionRanges, setSessionRanges] = useState<Record<string, LoraRange>>({});
+  const [sessionTriggers, setSessionTriggers] = useState<Record<string, string>>({});
   const [customRanges, setCustomRanges] = useState<Record<string, LoraRange>>(loadCustomRanges);
   const [editingRangeLora, setEditingRangeLora] = useState<string | null>(null);
   const [rangeMinDraft, setRangeMinDraft] = useState("-5");
   const [rangeMaxDraft, setRangeMaxDraft] = useState("8");
+  const [triggerDraft, setTriggerDraft] = useState("");
+  const [savingConfig, setSavingConfig] = useState(false);
 
   const loraList = useMemo(() => {
     return Object.entries(nodeInputs)
@@ -175,7 +178,19 @@ export const PowerLoraEditor: React.FC<Props> = ({
     setSearch("");
   };
 
-  const openRangeEditor = (loraName: string, curRange: LoraRange) => {
+  const getEffectiveTrigger = (loraName: string): string => {
+    const norm = loraName.replace(/\\/g, "/");
+    const normLow = norm.toLowerCase();
+    const baseLow = (norm.split("/").pop() || norm).toLowerCase();
+    for (const k of [loraName, norm, normLow, baseLow]) {
+      if (Object.prototype.hasOwnProperty.call(sessionTriggers, k)) {
+        return sessionTriggers[k].trim();
+      }
+    }
+    return lookupLoraTrigger(loraName, loraTriggers);
+  };
+
+  const openConfigEditor = (loraName: string, curRange: LoraRange, curTrig: string) => {
     if (editingRangeLora === loraName) {
       setEditingRangeLora(null);
       return;
@@ -183,13 +198,44 @@ export const PowerLoraEditor: React.FC<Props> = ({
     setEditingRangeLora(loraName);
     setRangeMinDraft(String(curRange.min));
     setRangeMaxDraft(String(curRange.max));
+    setTriggerDraft(curTrig);
   };
 
-  const saveRange = (loraName: string) => {
+  const saveConfig = async (loraName: string) => {
     const mn = Number(rangeMinDraft);
     const mx = Number(rangeMaxDraft);
     if (Number.isNaN(mn) || Number.isNaN(mx) || mx <= mn) return;
-    setSessionRanges((prev) => ({ ...prev, [loraName]: { min: mn, max: mx, source: "db" } }));
+    const tw = triggerDraft.trim();
+    const norm = loraName.replace(/\\/g, "/");
+    const normLow = norm.toLowerCase();
+    const baseLow = (norm.split("/").pop() || norm).toLowerCase();
+
+    setSavingConfig(true);
+    try {
+      await api.saveLoraConfig({
+        lora_name: loraName,
+        trigger_words: tw,
+        min_strength: mn,
+        max_strength: mx,
+      });
+    } catch {
+      // still update local UI state even if offline
+    } finally {
+      setSavingConfig(false);
+    }
+
+    setSessionRanges((prev) => ({
+      ...prev,
+      [loraName]: { min: mn, max: mx, source: "db" },
+      [norm]: { min: mn, max: mx, source: "db" },
+    }));
+    setSessionTriggers((prev) => ({
+      ...prev,
+      [loraName]: tw,
+      [norm]: tw,
+      [normLow]: tw,
+      [baseLow]: tw,
+    }));
     setCustomRanges((prev) => {
       const next = { ...prev, [loraName]: { min: mn, max: mx } };
       try {
@@ -197,14 +243,6 @@ export const PowerLoraEditor: React.FC<Props> = ({
       } catch {}
       return next;
     });
-    api
-      .saveLoraConfig({
-        lora_name: loraName,
-        trigger_words: lookupLoraTrigger(loraName, loraTriggers),
-        min_strength: mn,
-        max_strength: mx,
-      })
-      .catch(() => {});
     setEditingRangeLora(null);
   };
 
@@ -218,7 +256,7 @@ export const PowerLoraEditor: React.FC<Props> = ({
     <div className="sm:col-span-2 md:col-span-2 space-y-2">
       {loraList.map((item, idx) => {
         const range = getEffectiveRange(item.lora, item.strength, sessionRanges, customRanges, autoRanges);
-        const trig = lookupLoraTrigger(item.lora, loraTriggers);
+        const trig = getEffectiveTrigger(item.lora);
         const step = 0.01;
         const isEditingRange = editingRangeLora === item.lora;
 
@@ -230,35 +268,39 @@ export const PowerLoraEditor: React.FC<Props> = ({
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={item.on}
-                  onChange={(e) => updateAt(idx, { on: e.target.checked })}
-                  className="accent-purple-500 shrink-0"
-                />
-                <span className="text-[11px] font-mono text-zinc-200 truncate" title={item.lora}>
-                  {item.lora.split(/[\\/]/).pop() || item.lora}
-                </span>
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={item.on}
+                    onChange={(e) => updateAt(idx, { on: e.target.checked })}
+                    className="accent-purple-500 shrink-0"
+                  />
+                  <span className="text-[11px] font-mono text-zinc-200 truncate" title={item.lora}>
+                    {item.lora.split(/[\\/]/).pop() || item.lora}
+                  </span>
+                </label>
                 {trig && (
-                  <span
+                  <button
+                    type="button"
+                    onClick={() => openConfigEditor(item.lora, range, trig)}
                     title={t(
-                      `启用时自动注入触发词（插入在 ------ 之后）：${trig}`,
-                      `Auto-injected trigger words (after ------): ${trig}`
+                      `启用时自动注入触发词（插入在 ------ 之后）：${trig}（点击编辑）`,
+                      `Auto-injected trigger words (after ------): ${trig} (click to edit)`
                     )}
-                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 border ${
+                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 border transition-colors ${
                       item.on
-                        ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
-                        : "bg-zinc-800/70 border-zinc-700/60 text-zinc-500"
+                        ? "bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25"
+                        : "bg-zinc-800/70 border-zinc-700/60 text-zinc-400 hover:text-amber-300"
                     }`}
                   >
                     <Zap className="w-2.5 h-2.5" />
                     {t("自动触发词", "Auto-Trigger")}
-                  </span>
+                  </button>
                 )}
-              </label>
+              </div>
 
-              {/* Editable Strength + Custom Range + Reorder + Delete */}
+              {/* Editable Strength + Trigger/Range Config + Reorder + Delete */}
               <div className="flex items-center gap-1 shrink-0">
                 <input
                   type="number"
@@ -273,10 +315,28 @@ export const PowerLoraEditor: React.FC<Props> = ({
                 />
                 <button
                   type="button"
-                  onClick={() => openRangeEditor(item.lora, range)}
+                  onClick={() => openConfigEditor(item.lora, range, trig)}
+                  title={
+                    trig
+                      ? t(`编辑自动触发词（当前：${trig}）`, `Edit auto trigger words (current: ${trig})`)
+                      : t("设置自动触发词（启用此 LoRA 时自动插入在 ------ 之后）", "Set auto trigger words (auto-injected after ------ when enabled)")
+                  }
+                  className={`px-1.5 h-6 rounded text-[10px] flex items-center gap-0.5 border transition-colors ${
+                    isEditingRange
+                      ? "bg-amber-500/25 border-amber-400 text-amber-200"
+                      : trig
+                      ? "bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25"
+                      : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-amber-300"
+                  }`}
+                >
+                  <Zap className="w-2.5 h-2.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openConfigEditor(item.lora, range, trig)}
                   title={t(
-                    `自定义此 LoRA 的滑块上下限（当前 ${range.min} ~ ${range.max}）`,
-                    `Customize slider range for this LoRA (current: ${range.min} ~ ${range.max})`
+                    `自定义此 LoRA 的滑块上下限与自动触发词（当前 ${range.min} ~ ${range.max}）`,
+                    `Customize slider range & auto trigger words (current: ${range.min} ~ ${range.max})`
                   )}
                   className={`px-1.5 h-6 rounded text-[10px] font-mono flex items-center gap-0.5 border transition-colors ${
                     isEditingRange
@@ -317,30 +377,75 @@ export const PowerLoraEditor: React.FC<Props> = ({
             </div>
 
             {isEditingRange && (
-              <div className="flex items-center justify-end gap-1.5 pt-1 text-[11px]">
-                <span className="text-zinc-400">{t("滑块范围：", "Slider range:")}</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={rangeMinDraft}
-                  onChange={(e) => setRangeMinDraft(e.target.value)}
-                  className="w-20 h-6 px-1.5 rounded bg-[#141926] border border-zinc-700 text-xs font-mono text-zinc-100"
-                />
-                <span className="text-zinc-500">~</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={rangeMaxDraft}
-                  onChange={(e) => setRangeMaxDraft(e.target.value)}
-                  className="w-20 h-6 px-1.5 rounded bg-[#141926] border border-zinc-700 text-xs font-mono text-zinc-100"
-                />
-                <button
-                  type="button"
-                  onClick={() => saveRange(item.lora)}
-                  className="px-2 h-6 rounded bg-purple-600 hover:bg-purple-500 text-white text-[11px]"
-                >
-                  {t("保存范围", "Save range")}
-                </button>
+              <div className="p-2 rounded-lg bg-[#121624] border border-purple-500/30 space-y-1.5 text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-amber-300 shrink-0 flex items-center gap-1">
+                    <Zap className="w-3 h-3" />
+                    {t("自动触发词：", "Trigger:")}
+                  </span>
+                  <input
+                    type="text"
+                    value={triggerDraft}
+                    onChange={(e) => setTriggerDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        saveConfig(item.lora);
+                      }
+                    }}
+                    placeholder={t("启用时自动插入在 ------ 之后（留空则清除）", "Auto-injected after ------ when enabled (leave empty to clear)")}
+                    className="flex-1 min-w-0 h-6 px-2 rounded bg-[#0a0d16] border border-zinc-700 focus:border-amber-500 focus:outline-none text-xs font-mono text-amber-100 placeholder:text-zinc-600"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-zinc-400">{t("滑块范围：", "Range:")}</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={rangeMinDraft}
+                      onChange={(e) => setRangeMinDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          saveConfig(item.lora);
+                        }
+                      }}
+                      className="w-20 h-6 px-1.5 rounded bg-[#0a0d16] border border-zinc-700 text-xs font-mono text-zinc-100"
+                    />
+                    <span className="text-zinc-500">~</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={rangeMaxDraft}
+                      onChange={(e) => setRangeMaxDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          saveConfig(item.lora);
+                        }
+                      }}
+                      className="w-20 h-6 px-1.5 rounded bg-[#0a0d16] border border-zinc-700 text-xs font-mono text-zinc-100"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setEditingRangeLora(null)}
+                      className="px-2 h-6 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px]"
+                    >
+                      {t("取消", "Cancel")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingConfig}
+                      onClick={() => saveConfig(item.lora)}
+                      className="px-2.5 h-6 rounded bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-[11px] font-medium"
+                    >
+                      {savingConfig ? t("保存中...", "Saving...") : t("保存到数据库", "Save to DB")}
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 
