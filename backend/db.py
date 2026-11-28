@@ -330,7 +330,7 @@ class VaultDB:
             conn = self._conn()
             for record in records:
                 existing = conn.execute(
-                    "SELECT id, comfy_version, gen_duration_sec, parent_id, reference_image, raw_prompt_json, prompts_json FROM assets WHERE rel_path = ?",
+                    "SELECT id, comfy_version, gen_duration_sec, parent_id, reference_image, source_prompt, raw_prompt_json, prompts_json FROM assets WHERE rel_path = ?",
                     (record["rel_path"],),
                 ).fetchone()
 
