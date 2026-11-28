@@ -206,6 +206,7 @@ export interface LoraMatrixRow {
   config_notes?: string;
   on_disk?: boolean;
   file_size?: number;
+  file_mtime?: number;
   folder?: string;
   samples: Array<{
     id: number;

@@ -40,6 +40,7 @@ interface DraftCfg {
 }
 
 type StatusFilter = "all" | "on_disk" | "unused" | "has_trigger" | "unconfigured";
+type SortMode = "most_used" | "recent_used" | "newest_file" | "pick_rate" | "name_asc" | "size_desc";
 
 export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId }) => {
   const { t } = useI18n();
@@ -48,6 +49,7 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [folderFilter, setFolderFilter] = useState<string>("__all__");
+  const [sortBy, setSortBy] = useState<SortMode>("most_used");
   const [drafts, setDrafts] = useState<Record<string, DraftCfg>>({});
 
   // Batch online lookup state
@@ -272,7 +274,7 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return rows.filter((r) => {
+    const list = rows.filter((r) => {
       if (folderFilter !== "__all__") {
         const f = (r.folder || "").trim() || "__root__";
         if (f !== folderFilter) return false;
@@ -294,7 +296,40 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
         (r.trigger_words || "").toLowerCase().includes(q)
       );
     });
-  }, [rows, search, statusFilter, folderFilter]);
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      if (sortBy === "recent_used") {
+        const diff = (b.last_used || 0) - (a.last_used || 0);
+        if (diff !== 0) return diff;
+        return b.total_count - a.total_count;
+      }
+      if (sortBy === "newest_file") {
+        const diff = (b.file_mtime || 0) - (a.file_mtime || 0);
+        if (diff !== 0) return diff;
+        return (b.last_used || 0) - (a.last_used || 0);
+      }
+      if (sortBy === "pick_rate") {
+        const diff = (b.pick_rate || 0) - (a.pick_rate || 0);
+        if (diff !== 0) return diff;
+        return (b.pick_count || 0) - (a.pick_count || 0) || b.total_count - a.total_count;
+      }
+      if (sortBy === "name_asc") {
+        const na = (a.lora_name.split(/[\\/]/).pop() || a.lora_name).toLowerCase();
+        const nb = (b.lora_name.split(/[\\/]/).pop() || b.lora_name).toLowerCase();
+        return na.localeCompare(nb, undefined, { numeric: true });
+      }
+      if (sortBy === "size_desc") {
+        const diff = (b.file_size || 0) - (a.file_size || 0);
+        if (diff !== 0) return diff;
+        return b.total_count - a.total_count;
+      }
+      // default: most_used
+      const diff = b.total_count - a.total_count;
+      if (diff !== 0) return diff;
+      return (b.file_mtime || 0) - (a.file_mtime || 0);
+    });
+    return sorted;
+  }, [rows, search, statusFilter, folderFilter, sortBy]);
 
   const batchTargets = useMemo(() => {
     return filtered.filter((r) => {
@@ -434,8 +469,22 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-zinc-500">{t("目录：", "Folder:")}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-zinc-500">{t("排序：", "Sort:")}</span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortMode)}
+              className="h-8 px-2.5 rounded-lg bg-[#141722] border border-zinc-800 text-xs text-zinc-200 focus:outline-none focus:border-purple-500"
+            >
+              <option value="most_used">{t("最多作品", "Most Used")}</option>
+              <option value="recent_used">{t("最近使用", "Recently Used")}</option>
+              <option value="newest_file">{t("最新下载", "Newest File")}</option>
+              <option value="pick_rate">{t("精选率最高", "Highest Pick Rate")}</option>
+              <option value="name_asc">{t("名称 A → Z", "Name A → Z")}</option>
+              <option value="size_desc">{t("文件体积从大到小", "Largest File Size")}</option>
+            </select>
+
+            <span className="text-[11px] text-zinc-500 ml-1">{t("目录：", "Folder:")}</span>
             <select
               value={folderFilter}
               onChange={(e) => setFolderFilter(e.target.value)}

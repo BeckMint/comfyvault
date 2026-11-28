@@ -1706,6 +1706,7 @@ class VaultApp:
                 entry = by_norm.get(norm) or by_base.get(base)
                 r["on_disk"] = bool(entry)
                 r["file_size"] = entry["file_size"] if entry else 0
+                r["file_mtime"] = entry["mtime"] if entry else 0.0
                 r["folder"] = entry["folder"] if entry else (norm.rsplit("/", 1)[0] if "/" in norm else "")
 
             # Append every local LoRA on disk that hasn't been used in indexed assets yet
@@ -1731,6 +1732,7 @@ class VaultApp:
                         "config_notes": (cfg or {}).get("notes", ""),
                         "on_disk": True,
                         "file_size": e["file_size"],
+                        "file_mtime": e["mtime"],
                         "folder": e["folder"],
                         "samples": [],
                     }
