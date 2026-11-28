@@ -222,6 +222,22 @@ export const api = {
     }>("/api/comfy/loras"),
 
   getLoraMatrix: () => req<{ items: LoraMatrixRow[] }>("/api/loras/matrix"),
+  lookupLoraOnline: (lora_name: string, auto_save = true) =>
+    req<{
+      ok: boolean;
+      found: boolean;
+      match_method?: string | null;
+      model_name?: string | null;
+      civitai_url?: string | null;
+      trigger_words: string;
+      min_strength: number | null;
+      max_strength: number | null;
+      range_snippet?: string;
+      saved?: boolean;
+    }>("/api/loras/lookup-online", {
+      method: "POST",
+      body: JSON.stringify({ lora_name, auto_save }),
+    }),
   saveLoraConfig: (payload: {
     lora_name: string;
     trigger_words: string;

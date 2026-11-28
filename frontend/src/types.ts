@@ -204,6 +204,9 @@ export interface LoraMatrixRow {
   config_min?: number | null;
   config_max?: number | null;
   config_notes?: string;
+  on_disk?: boolean;
+  file_size?: number;
+  folder?: string;
   samples: Array<{
     id: number;
     filename: string;

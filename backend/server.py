@@ -3,13 +3,13 @@ import ctypes
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, Set
+from typing import Any, Dict, Optional, Set
 
 import aiohttp
 from aiohttp import WSMsgType, web
 
 from .comfy_bridge import ComfyBridge
-from .config import COMFY_HTTP_URL, COMFY_PORT, COMFY_ROOT, FRONTEND_DIST, OUTPUT_DIR, PORTABLE_ROOT, THUMBS_DIR, VAULT_HOST, VAULT_PORT, ensure_dirs
+from .config import COMFY_HTTP_URL, COMFY_PORT, COMFY_ROOT, FRONTEND_DIST, OUTPUT_DIR, PORTABLE_ROOT, THUMBS_DIR, VAULT_HOST, VAULT_PORT, VAULT_VERSION, ensure_dirs
 from .db import VaultDB
 from .scanner import AssetScanner
 from .thumbnails import ensure_thumbnail
@@ -1431,9 +1431,336 @@ class VaultApp:
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 
+    def _scan_local_lora_entries_sync(self) -> list:
+        """Scan all configured LoRA directories and return metadata for every local LoRA file."""
+        seen_lower = set()
+        out = []
+        for loras_dir in self._get_lora_dirs():
+            for root, _dirs, files in os.walk(loras_dir):
+                for fn in files:
+                    if not fn.lower().endswith((".safetensors", ".pt", ".ckpt", ".bin")):
+                        continue
+                    fp = Path(root) / fn
+                    rel = str(fp.relative_to(loras_dir)).replace("\\", "/")
+                    key = rel.lower()
+                    if key in seen_lower:
+                        continue
+                    seen_lower.add(key)
+                    try:
+                        st = fp.stat()
+                        fsize = st.st_size
+                        mtime = st.st_mtime
+                    except OSError:
+                        fsize = 0
+                        mtime = 0.0
+                    folder = rel.rsplit("/", 1)[0] if "/" in rel else ""
+                    out.append(
+                        {
+                            "rel_path": rel,
+                            "norm": key,
+                            "base": rel.split("/")[-1].lower(),
+                            "folder": folder,
+                            "file_size": fsize,
+                            "mtime": mtime,
+                            "abs_path": str(fp),
+                        }
+                    )
+        out.sort(key=lambda x: x["norm"])
+        return out
+
+    def _find_local_lora_file_sync(self, lora_name: str) -> Optional[Path]:
+        norm = str(lora_name or "").replace("\\", "/").strip().lower()
+        base = norm.split("/")[-1]
+        if not norm:
+            return None
+        entries = self._scan_local_lora_entries_sync()
+        for e in entries:
+            if e["norm"] == norm:
+                return Path(e["abs_path"])
+        for e in entries:
+            if e["base"] == base:
+                return Path(e["abs_path"])
+        return None
+
+    def _lookup_lora_online_sync(self, lora_name: str) -> Dict[str, Any]:
+        """Lookup trigger words & recommended strength bounds on civitai.red (with civitai.com fallback)
+        via local .civitai.info, exact SHA256 hash, or high-precision keyword search.
+        """
+        import hashlib
+        import html as _html
+        import re
+        import urllib.parse
+        import urllib.request
+
+        fp = self._find_local_lora_file_sync(lora_name)
+        fname = Path(str(lora_name).replace("\\", "/")).name
+        stem = Path(fname).stem
+        headers = {"User-Agent": f"ComfyVault/{VAULT_VERSION}"}
+
+        def _http_get_json(url: str, timeout: int = 10) -> Optional[Dict[str, Any]]:
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8", errors="ignore"))
+            except Exception:
+                return None
+
+        def _strip_html(text: str) -> str:
+            if not text:
+                return ""
+            s = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
+            s = re.sub(r"</p>|</div>|</li>", "\n", s, flags=re.I)
+            s = re.sub(r"<[^>]+>", " ", s)
+            s = _html.unescape(s)
+            s = re.sub(r"[ \t]+", " ", s)
+            s = re.sub(r"\n\s*\n+", "\n", s)
+            return s.strip()
+
+        def _sha256_file(path: Path) -> str:
+            sc = path.with_suffix(".sha256")
+            if sc.exists():
+                m = re.search(r"([a-fA-F0-9]{64})", sc.read_text(encoding="utf-8", errors="ignore"))
+                if m:
+                    return m.group(1).upper()
+            h = hashlib.sha256()
+            with open(path, "rb") as f:
+                while True:
+                    chunk = f.read(8 * 1024 * 1024)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+            return h.hexdigest().upper()
+
+        def _extract_range(desc: str, file_name: str):
+            clean = _strip_html(desc)
+            patterns = [
+                r"(?:lora\s+)?(?:strength|weight|slider|scale|range|recommended|use\s+(?:this\s+lora\s+)?(?:between|at|from)|works?\s+best\s+(?:between|at))[^\n.;]{0,55}?(-?\d+(?:\.\d+)?)\s*(?:to|~|-|–|—|and)\s*(-?\d+(?:\.\d+)?)",
+                r"(-?\d+(?:\.\d+)?)\s*(?:to|~|-|–|—)\s*(-?\d+(?:\.\d+)?)\s*(?:lora\s+)?(?:strength|weight)",
+                r"min(?:imum)?\s*[:=]?\s*(-?\d+(?:\.\d+)?)[^\n]{0,30}?max(?:imum)?\s*[:=]?\s*(-?\d+(?:\.\d+)?)",
+            ]
+            for pat in patterns:
+                for m in re.finditer(pat, clean, flags=re.I):
+                    try:
+                        a, b = float(m.group(1)), float(m.group(2))
+                    except ValueError:
+                        continue
+                    if -15.0 <= a <= 15.0 and -15.0 <= b <= 15.0 and a < b:
+                        ctx = clean[max(0, m.start() - 25) : min(len(clean), m.end() + 25)]
+                        if re.search(r"\b(steps?|cfg|guidance|rank|epoch|batch|clip|fps|sec|seconds|pixel|px|gb|vram|shift|mp|megapixel|sentences?)\b", ctx, re.I):
+                            continue
+                        return round(a, 2), round(b, 2), ctx.strip().replace("\n", " ")
+            m_single = re.search(
+                r"(?:recommended|optimal|best|use|runs?\s+great)\s+(?:at\s+)?(?:lora\s+)?(?:strength|weight)?\s*(?:is|of|around|at|:|=)?\s*(-?\d+(?:\.\d+)?)\s*(?:strength|weight)?",
+                clean,
+                flags=re.I,
+            )
+            if m_single:
+                v = float(m_single.group(1))
+                if 0.1 <= v <= 2.0:
+                    ctx = clean[max(0, m_single.start() - 10) : min(len(clean), m_single.end() + 25)]
+                    if not re.search(r"\b(steps?|cfg|guidance|rank|epoch|mp|megapixel)\b", ctx, re.I):
+                        return round(max(0.0, v - 0.3), 2), round(min(2.0, v + 0.3), 2), ctx.strip().replace("\n", " ")
+            m_max = re.search(r"max(\d+(?:\.\d+)?)", file_name, re.I)
+            if m_max:
+                mx = float(m_max.group(1))
+                if 1.0 < mx <= 15.0:
+                    return round(-mx / 2.0, 2), round(mx, 2), f"filename:{m_max.group(0)}"
+            return None, None, ""
+
+        m_trig = re.search(r"\[Trigger=([^\]]+)\]", fname, re.I)
+        inline_trigger = m_trig.group(1).strip() if m_trig else ""
+
+        ver_data = None
+        model_data = None
+        method = None
+
+        # 1. Local .civitai.info sidecar
+        if fp and fp.exists():
+            ci = fp.with_suffix(".civitai.info")
+            if ci.exists():
+                try:
+                    ver_data = json.loads(ci.read_text(encoding="utf-8", errors="ignore"))
+                    model_data = ver_data.get("model") or {}
+                    method = "local_civitai_info"
+                except Exception:
+                    ver_data = None
+
+        # 2. Exact SHA256 hash lookup on civitai.red (fallback civitai.com)
+        if not ver_data and fp and fp.exists():
+            h = _sha256_file(fp)
+            for host in ("https://civitai.red", "https://civitai.com"):
+                v = _http_get_json(f"{host}/api/v1/model-versions/by-hash/{h}", timeout=10)
+                if v and v.get("id"):
+                    ver_data = v
+                    method = "sha256"
+                    mid = v.get("modelId")
+                    if mid:
+                        model_data = _http_get_json(f"{host}/api/v1/models/{mid}", timeout=10) or {}
+                    break
+
+        # 3. High-precision keyword search on civitai.red
+        if not ver_data:
+            q0 = re.sub(r"\[[^\]]*\]", " ", stem)
+            q1 = re.sub(r"[_\-\s]+(0{3,}\d+|step\d+|epoch[_\-]?\d+|r\d+|rank\d+|bf16|fp16|comfy|comfyui|pruned.*)$", "", q0, flags=re.I)
+            q1 = re.sub(r"[_\-]+", " ", q1).strip()
+            q1 = re.sub(r"\s+", " ", q1)
+            stem_alnum = re.sub(r"[^a-z0-9]", "", stem.lower())
+            if q1 and len(q1) >= 3:
+                sr = _http_get_json(
+                    f"https://civitai.red/api/v1/models?query={urllib.parse.quote(q1)}&types=LORA&limit=5",
+                    timeout=10,
+                )
+                if sr and sr.get("items"):
+                    for it in sr["items"]:
+                        for mv in it.get("modelVersions") or []:
+                            for mf in mv.get("files") or []:
+                                mf_stem = re.sub(r"[^a-z0-9]", "", Path(str(mf.get("name") or "")).stem.lower())
+                                if mf_stem and (
+                                    mf_stem == stem_alnum
+                                    or (len(stem_alnum) >= 8 and (stem_alnum in mf_stem or mf_stem in stem_alnum))
+                                ):
+                                    ver_data = mv
+                                    model_data = it
+                                    method = "keyword"
+                                    break
+                            if ver_data:
+                                break
+                        if ver_data:
+                            break
+
+        triggers_list = []
+        if inline_trigger:
+            triggers_list.append(inline_trigger)
+
+        if not ver_data:
+            mn, mx, snip = _extract_range("", fname)
+            return {
+                "ok": True,
+                "found": bool(inline_trigger or mn is not None),
+                "match_method": "filename" if (inline_trigger or mn is not None) else None,
+                "model_name": None,
+                "civitai_url": None,
+                "trigger_words": ", ".join(triggers_list),
+                "min_strength": mn,
+                "max_strength": mx,
+                "range_snippet": snip,
+            }
+
+        mid = ver_data.get("modelId") or (model_data.get("id") if isinstance(model_data, dict) else None)
+        vid = ver_data.get("id")
+        mname = (
+            (model_data.get("name") if isinstance(model_data, dict) else None)
+            or (ver_data.get("model") or {}).get("name")
+            or ver_data.get("name")
+        )
+        civitai_url = f"https://civitai.red/models/{mid}" + (f"?modelVersionId={vid}" if vid else "") if mid else None
+
+        for w in ver_data.get("trainedWords") or []:
+            ws = str(w).strip().strip(",")
+            if not ws:
+                continue
+            # If author dumped 10+ booru tags as a single trainedWord string, keep only first 3 core tokens
+            parts = [p.strip() for p in ws.split(",") if p.strip()]
+            if len(parts) > 6:
+                ws = ", ".join(parts[:3])
+            if ws.lower() not in [t.lower() for t in triggers_list]:
+                triggers_list.append(ws)
+
+        combined_desc = "\n".join(
+            [
+                str(ver_data.get("description") or ""),
+                str((model_data or {}).get("description") or ""),
+            ]
+        )
+        mn, mx, snip = _extract_range(combined_desc, fname)
+        return {
+            "ok": True,
+            "found": True,
+            "match_method": method,
+            "model_name": mname,
+            "civitai_url": civitai_url,
+            "trigger_words": ", ".join(triggers_list),
+            "min_strength": mn,
+            "max_strength": mx,
+            "range_snippet": snip,
+        }
+
     async def handle_lora_matrix(self, request: web.Request) -> web.Response:
-        data = await asyncio.to_thread(self.db.get_lora_matrix)
+        def _build_full_matrix() -> list:
+            rows = self.db.get_lora_matrix()
+            cfg_lookup = self.db.get_lora_configs_lookup()
+            local_entries = self._scan_local_lora_entries_sync()
+
+            by_norm = {e["norm"]: e for e in local_entries}
+            by_base = {}
+            for e in local_entries:
+                by_base.setdefault(e["base"], e)
+
+            seen_norm = set()
+            seen_base = set()
+            for r in rows:
+                norm = str(r["lora_name"]).replace("\\", "/").strip().lower()
+                base = norm.split("/")[-1]
+                seen_norm.add(norm)
+                seen_base.add(base)
+                entry = by_norm.get(norm) or by_base.get(base)
+                r["on_disk"] = bool(entry)
+                r["file_size"] = entry["file_size"] if entry else 0
+                r["folder"] = entry["folder"] if entry else (norm.rsplit("/", 1)[0] if "/" in norm else "")
+
+            # Append every local LoRA on disk that hasn't been used in indexed assets yet
+            for e in local_entries:
+                if e["norm"] in seen_norm or e["base"] in seen_base:
+                    continue
+                seen_norm.add(e["norm"])
+                seen_base.add(e["base"])
+                cfg = cfg_lookup.get(e["norm"]) or cfg_lookup.get(e["base"])
+                rows.append(
+                    {
+                        "lora_name": e["rel_path"],
+                        "total_count": 0,
+                        "pick_count": 0,
+                        "pick_rate": 0.0,
+                        "avg_strength": 0.0,
+                        "min_strength": 0.0,
+                        "max_strength": 0.0,
+                        "last_used": 0,
+                        "trigger_words": (cfg or {}).get("trigger_words", ""),
+                        "config_min": (cfg or {}).get("min_strength"),
+                        "config_max": (cfg or {}).get("max_strength"),
+                        "config_notes": (cfg or {}).get("notes", ""),
+                        "on_disk": True,
+                        "file_size": e["file_size"],
+                        "folder": e["folder"],
+                        "samples": [],
+                    }
+                )
+            return rows
+
+        data = await asyncio.to_thread(_build_full_matrix)
         return web.json_response({"items": data})
+
+    async def handle_lookup_lora_online(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        lora_name = str(body.get("lora_name") or "").strip()
+        auto_save = bool(body.get("auto_save", False))
+        if not lora_name:
+            return web.json_response({"error": "缺少 lora_name"}, status=400)
+        res = await asyncio.to_thread(self._lookup_lora_online_sync, lora_name)
+        saved = False
+        if auto_save and res.get("found"):
+            cfg_lookup = await asyncio.to_thread(self.db.get_lora_configs_lookup)
+            norm = lora_name.replace("\\", "/").strip().lower()
+            base = norm.split("/")[-1]
+            existing = cfg_lookup.get(norm) or cfg_lookup.get(base) or {}
+            tw = res.get("trigger_words") or existing.get("trigger_words") or ""
+            mn = res.get("min_strength") if res.get("min_strength") is not None else existing.get("min_strength")
+            mx = res.get("max_strength") if res.get("max_strength") is not None else existing.get("max_strength")
+            notes = res.get("civitai_url") or existing.get("notes") or ""
+            await asyncio.to_thread(self.db.upsert_lora_config, lora_name, tw, mn, mx, notes)
+            saved = True
+        res["saved"] = saved
+        return web.json_response(res)
 
     async def handle_list_lora_configs(self, request: web.Request) -> web.Response:
         data = await asyncio.to_thread(self.db.list_lora_configs)
@@ -1824,6 +2151,7 @@ class VaultApp:
         app.router.add_post("/api/folders/rename", self.handle_folder_rename)
         app.router.add_post("/api/folders/delete", self.handle_folder_delete)
         app.router.add_get("/api/loras/matrix", self.handle_lora_matrix)
+        app.router.add_post("/api/loras/lookup-online", self.handle_lookup_lora_online)
         app.router.add_get("/api/loras/configs", self.handle_list_lora_configs)
         app.router.add_put("/api/loras/configs", self.handle_upsert_lora_config)
         app.router.add_delete("/api/loras/configs", self.handle_delete_lora_config)

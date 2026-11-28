@@ -1,6 +1,20 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { ArrowRight, Check, Plus, Save, Search, Sparkles, Star, Zap } from "lucide-react";
-import { api, formatTime } from "../api";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  ExternalLink,
+  Globe,
+  HardDrive,
+  Loader2,
+  RefreshCw,
+  Save,
+  Search,
+  Sparkles,
+  Square,
+  Star,
+  Zap,
+} from "lucide-react";
+import { api, formatBytes, formatTime } from "../api";
 import { useI18n } from "../i18n";
 import type { LoraMatrixRow } from "../types";
 
@@ -15,42 +29,56 @@ interface DraftCfg {
   max_str: string;
   dirty: boolean;
   saving: boolean;
+  lookingUp: boolean;
   savedOk: boolean;
+  infoMsg: string;
+  infoUrl: string;
   err: string;
 }
+
+type StatusFilter = "all" | "on_disk" | "unused" | "has_trigger" | "unconfigured";
 
 export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId }) => {
   const { t } = useI18n();
   const [rows, setRows] = useState<LoraMatrixRow[]>([]);
-  const [allInstalledLoras, setAllInstalledLoras] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [folderFilter, setFolderFilter] = useState<string>("__all__");
   const [drafts, setDrafts] = useState<Record<string, DraftCfg>>({});
-  const [addLoraName, setAddLoraName] = useState("");
-  const [addingLora, setAddingLora] = useState(false);
+
+  // Batch online lookup state
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchDone, setBatchDone] = useState(0);
+  const [batchTotal, setBatchTotal] = useState(0);
+  const [batchMatched, setBatchMatched] = useState(0);
+  const batchCancelRef = useRef(false);
+
+  const makeDefaultDraft = (r?: LoraMatrixRow): DraftCfg => ({
+    trigger_words: r?.trigger_words || "",
+    min_str: r && r.config_min !== null && r.config_min !== undefined ? String(r.config_min) : "",
+    max_str: r && r.config_max !== null && r.config_max !== undefined ? String(r.config_max) : "",
+    dirty: false,
+    saving: false,
+    lookingUp: false,
+    savedOk: false,
+    infoMsg: "",
+    infoUrl: r?.config_notes && r.config_notes.startsWith("http") ? r.config_notes : "",
+    err: "",
+  });
 
   const loadData = () => {
     setLoading(true);
-    Promise.all([
-      api.getLoraMatrix(),
-      api.listComfyLoras().catch(() => ({ items: [] as string[], ranges: {} })),
-    ])
-      .then(([mat, installed]) => {
-        setRows(mat.items || []);
-        setAllInstalledLoras(installed.items || []);
+    api
+      .getLoraMatrix()
+      .then((mat) => {
+        const items = mat.items || [];
+        setRows(items);
         setDrafts((prev) => {
           const next: Record<string, DraftCfg> = { ...prev };
-          for (const r of mat.items || []) {
+          for (const r of items) {
             if (!next[r.lora_name] || !next[r.lora_name].dirty) {
-              next[r.lora_name] = {
-                trigger_words: r.trigger_words || "",
-                min_str: r.config_min !== null && r.config_min !== undefined ? String(r.config_min) : "",
-                max_str: r.config_max !== null && r.config_max !== undefined ? String(r.config_max) : "",
-                dirty: false,
-                saving: false,
-                savedOk: false,
-                err: "",
-              };
+              next[r.lora_name] = makeDefaultDraft(r);
             }
           }
           return next;
@@ -61,32 +89,45 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
 
   useEffect(() => {
     loadData();
+    return () => {
+      batchCancelRef.current = true;
+    };
   }, []);
 
-  const unconfiguredInstalledLoras = useMemo(() => {
-    const existingNorms = new Set<string>();
+  const folders = useMemo(() => {
+    const set = new Set<string>();
     for (const r of rows) {
-      const n = r.lora_name.replace(/\\/g, "/").toLowerCase();
-      existingNorms.add(n);
-      existingNorms.add(n.split("/").pop() || n);
+      const f = (r.folder || "").trim();
+      set.add(f || "__root__");
     }
-    return allInstalledLoras.filter((name) => {
-      const n = name.replace(/\\/g, "/").toLowerCase();
-      return !existingNorms.has(n) && !existingNorms.has(n.split("/").pop() || n);
+    return Array.from(set).sort((a, b) => {
+      if (a === "__root__") return -1;
+      if (b === "__root__") return 1;
+      return a.localeCompare(b, undefined, { sensitivity: "base" });
     });
-  }, [rows, allInstalledLoras]);
+  }, [rows]);
+
+  const counts = useMemo(() => {
+    let onDisk = 0;
+    let unused = 0;
+    let hasTrigger = 0;
+    let unconfigured = 0;
+    for (const r of rows) {
+      if (r.on_disk) onDisk++;
+      if (r.total_count === 0) unused++;
+      if ((r.trigger_words || "").trim()) hasTrigger++;
+      const hasCfg =
+        Boolean((r.trigger_words || "").trim()) ||
+        (r.config_min !== null && r.config_min !== undefined) ||
+        (r.config_max !== null && r.config_max !== undefined);
+      if (!hasCfg) unconfigured++;
+    }
+    return { total: rows.length, onDisk, unused, hasTrigger, unconfigured };
+  }, [rows]);
 
   const updateDraft = (loraName: string, patch: Partial<DraftCfg>) => {
     setDrafts((prev) => {
-      const cur = prev[loraName] || {
-        trigger_words: "",
-        min_str: "",
-        max_str: "",
-        dirty: false,
-        saving: false,
-        savedOk: false,
-        err: "",
-      };
+      const cur = prev[loraName] || makeDefaultDraft();
       return {
         ...prev,
         [loraName]: { ...cur, ...patch },
@@ -114,6 +155,7 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
         trigger_words: d.trigger_words.trim(),
         min_strength: minVal,
         max_strength: maxVal,
+        notes: d.infoUrl || "",
       });
       setRows((prev) =>
         prev.map((r) =>
@@ -123,6 +165,7 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
                 trigger_words: d.trigger_words.trim(),
                 config_min: minVal,
                 config_max: maxVal,
+                config_notes: d.infoUrl || r.config_notes,
               }
             : r
         )
@@ -134,106 +177,261 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
     }
   };
 
-  const handleAddInstalledLora = async () => {
-    if (!addLoraName.trim()) return;
-    setAddingLora(true);
+  const handleLookupOnline = async (loraName: string): Promise<boolean> => {
+    updateDraft(loraName, { lookingUp: true, err: "", infoMsg: "" });
     try {
-      await api.saveLoraConfig({
-        lora_name: addLoraName.trim(),
-        trigger_words: "",
-        min_strength: null,
-        max_strength: null,
+      const res = await api.lookupLoraOnline(loraName, true);
+      if (!res.found) {
+        updateDraft(loraName, {
+          lookingUp: false,
+          infoMsg: t("未在网上匹配到该 LoRA（可能是自训或私有模型）", "No online match found (possibly self-trained/private)"),
+        });
+        return false;
+      }
+      const nextTrig = res.trigger_words || drafts[loraName]?.trigger_words || "";
+      const nextMin =
+        res.min_strength !== null && res.min_strength !== undefined
+          ? String(res.min_strength)
+          : drafts[loraName]?.min_str || "";
+      const nextMax =
+        res.max_strength !== null && res.max_strength !== undefined
+          ? String(res.max_strength)
+          : drafts[loraName]?.max_str || "";
+      const parts: string[] = [];
+      if (res.model_name) parts.push(res.model_name);
+      if (res.trigger_words) parts.push(t(`触发词: ${res.trigger_words}`, `Trigger: ${res.trigger_words}`));
+      if (res.min_strength !== null && res.max_strength !== null) {
+        parts.push(t(`范围: ${res.min_strength}~${res.max_strength}`, `Range: ${res.min_strength}~${res.max_strength}`));
+      } else if (!res.trigger_words) {
+        parts.push(t("官方确认无需触发词", "No trigger word required"));
+      }
+      setRows((prev) =>
+        prev.map((r) =>
+          r.lora_name === loraName
+            ? {
+                ...r,
+                trigger_words: nextTrig,
+                config_min: nextMin !== "" ? Number(nextMin) : r.config_min,
+                config_max: nextMax !== "" ? Number(nextMax) : r.config_max,
+                config_notes: res.civitai_url || r.config_notes,
+              }
+            : r
+        )
+      );
+      updateDraft(loraName, {
+        trigger_words: nextTrig,
+        min_str: nextMin,
+        max_str: nextMax,
+        dirty: false,
+        lookingUp: false,
+        savedOk: true,
+        infoMsg: parts.join(" · "),
+        infoUrl: res.civitai_url || drafts[loraName]?.infoUrl || "",
+        err: "",
       });
-      setAddLoraName("");
-      loadData();
-    } finally {
-      setAddingLora(false);
+      window.setTimeout(() => updateDraft(loraName, { savedOk: false }), 2500);
+      return true;
+    } catch (e: any) {
+      updateDraft(loraName, {
+        lookingUp: false,
+        err: e?.message || t("联网检索失败", "Online lookup failed"),
+      });
+      return false;
     }
   };
 
-  const filtered = rows.filter((r) => {
+  const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      r.lora_name.toLowerCase().includes(q) ||
-      (r.trigger_words || "").toLowerCase().includes(q)
-    );
-  });
+    return rows.filter((r) => {
+      if (folderFilter !== "__all__") {
+        const f = (r.folder || "").trim() || "__root__";
+        if (f !== folderFilter) return false;
+      }
+      if (statusFilter === "on_disk" && !r.on_disk) return false;
+      if (statusFilter === "unused" && r.total_count > 0) return false;
+      if (statusFilter === "has_trigger" && !(r.trigger_words || "").trim()) return false;
+      if (statusFilter === "unconfigured") {
+        const hasCfg =
+          Boolean((r.trigger_words || "").trim()) ||
+          (r.config_min !== null && r.config_min !== undefined) ||
+          (r.config_max !== null && r.config_max !== undefined);
+        if (hasCfg) return false;
+      }
+      if (!q) return true;
+      return (
+        r.lora_name.toLowerCase().includes(q) ||
+        (r.folder || "").toLowerCase().includes(q) ||
+        (r.trigger_words || "").toLowerCase().includes(q)
+      );
+    });
+  }, [rows, search, statusFilter, folderFilter]);
+
+  const batchTargets = useMemo(() => {
+    return filtered.filter((r) => {
+      if (!r.on_disk) return false;
+      const low = r.lora_name.toLowerCase();
+      if (low.startsWith("selftrainning/") || low.startsWith("celebrity/")) return false;
+      const hasCfg =
+        Boolean((r.trigger_words || "").trim()) ||
+        (r.config_min !== null && r.config_min !== undefined) ||
+        (r.config_max !== null && r.config_max !== undefined);
+      return !hasCfg;
+    });
+  }, [filtered]);
+
+  const handleBatchLookup = async () => {
+    if (batchRunning || batchTargets.length === 0) return;
+    batchCancelRef.current = false;
+    setBatchRunning(true);
+    setBatchDone(0);
+    setBatchMatched(0);
+    setBatchTotal(batchTargets.length);
+
+    let matched = 0;
+    for (let i = 0; i < batchTargets.length; i++) {
+      if (batchCancelRef.current) break;
+      const ok = await handleLookupOnline(batchTargets[i].lora_name);
+      if (ok) {
+        matched++;
+        setBatchMatched(matched);
+      }
+      setBatchDone(i + 1);
+    }
+    setBatchRunning(false);
+  };
 
   return (
     <div className="flex-1 h-full overflow-y-auto p-6 bg-[#0b0d12]">
-      <div className="max-w-7xl mx-auto space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="max-w-7xl mx-auto space-y-4">
+        {/* Header */}
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-lg font-bold text-white flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-purple-400" />
               {t("LoRA 档案与触发词管理", "LoRA Archive & Trigger Manager")}
+              <span className="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-300 text-xs font-mono font-normal">
+                {filtered.length} / {counts.total}
+              </span>
             </h1>
             <p className="text-xs text-zinc-400 mt-0.5">
               {t(
-                "为任意 LoRA 配置触发词与推荐权重上下限（持久化入库）；启用该 LoRA 执行工作流时自动将触发词插入到 ------ 之后，无需手动粘贴",
-                "Configure trigger words & weight bounds per LoRA in DB; enabled LoRAs auto-inject triggers right after ------ at execution time"
+                "自动扫描全部本地 LoRA（含尚未使用的新模型），支持一键联网检索 Civitai 触发词与推荐权重上下限；启用后自动插在 ------ 之后",
+                "Auto-scans all local LoRAs (including unused ones) with 1-click Civitai lookup for trigger words & weight bounds"
               )}
             </p>
           </div>
+
           <div className="flex flex-wrap items-center gap-2">
-            {unconfiguredInstalledLoras.length > 0 && (
-              <div className="flex items-center gap-1.5">
-                <select
-                  value={addLoraName}
-                  onChange={(e) => setAddLoraName(e.target.value)}
-                  className="h-9 max-w-[260px] px-2.5 rounded-lg bg-[#141722] border border-zinc-800 text-xs text-zinc-200 focus:outline-none focus:border-purple-500"
-                >
-                  <option value="">{t("添加本地未配置 LoRA...", "Add installed LoRA to configure...")}</option>
-                  {unconfiguredInstalledLoras.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={!addLoraName || addingLora}
-                  onClick={handleAddInstalledLora}
-                  className="h-9 px-3 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-xs font-medium text-white flex items-center gap-1 shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  {t("添加配置", "Add")}
-                </button>
-              </div>
+            {batchRunning ? (
+              <button
+                type="button"
+                onClick={() => {
+                  batchCancelRef.current = true;
+                }}
+                className="h-9 px-3 rounded-lg bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/40 text-xs font-medium text-rose-200 flex items-center gap-1.5"
+              >
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                {t(
+                  `检索中 ${batchDone}/${batchTotal}（命中 ${batchMatched}）`,
+                  `Looking up ${batchDone}/${batchTotal} (${batchMatched} matched)`
+                )}
+                <Square className="w-3 h-3 fill-current ml-1" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={loading || batchTargets.length === 0}
+                onClick={handleBatchLookup}
+                title={t(
+                  "自动通过 SHA256 与关键词检索当前列表中未配置的本地 LoRA（自动跳过自训与名人目录）",
+                  "Auto-lookup unconfigured local LoRAs online via SHA256 & keywords (skips self-trained/celebrity folders)"
+                )}
+                className="h-9 px-3 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 disabled:opacity-40 text-xs font-medium text-sky-200 flex items-center gap-1.5 transition-colors"
+              >
+                <Globe className="w-3.5 h-3.5" />
+                {t(`批量联网检索未配置 (${batchTargets.length})`, `Batch Online Lookup (${batchTargets.length})`)}
+              </button>
             )}
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={loadData}
+              title={t("重新扫描本地 LoRA 目录", "Rescan local LoRA directories")}
+              className="h-9 px-3 rounded-lg bg-[#141722] hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-200 flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              {t("重新扫描", "Rescan")}
+            </button>
+
             <div className="relative w-64">
               <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder={t("筛选 LoRA 名称 / 触发词...", "Filter LoRA name / trigger...")}
+                placeholder={t("搜索全部 LoRA 名称 / 目录 / 触发词...", "Search all LoRA names / folders / triggers...")}
                 className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#141722] border border-zinc-800 text-xs text-zinc-100 focus:outline-none focus:border-purple-500"
               />
             </div>
           </div>
         </div>
 
+        {/* Filter Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ["all", t(`全部 (${counts.total})`, `All (${counts.total})`)],
+                ["on_disk", t(`本地文件 (${counts.onDisk})`, `On Disk (${counts.onDisk})`)],
+                ["unused", t(`未出过图 (${counts.unused})`, `Unused (${counts.unused})`)],
+                ["has_trigger", t(`已配触发词 (${counts.hasTrigger})`, `With Triggers (${counts.hasTrigger})`)],
+                ["unconfigured", t(`待配置 (${counts.unconfigured})`, `Unconfigured (${counts.unconfigured})`)],
+              ] as Array<[StatusFilter, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setStatusFilter(key)}
+                className={`px-2.5 py-1 rounded-lg text-xs border transition-colors ${
+                  statusFilter === key
+                    ? "bg-purple-600/25 border-purple-500/60 text-purple-200 font-medium"
+                    : "bg-[#131722] border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-zinc-500">{t("目录：", "Folder:")}</span>
+            <select
+              value={folderFilter}
+              onChange={(e) => setFolderFilter(e.target.value)}
+              className="h-8 px-2.5 rounded-lg bg-[#141722] border border-zinc-800 text-xs text-zinc-200 focus:outline-none focus:border-purple-500"
+            >
+              <option value="__all__">{t("全部目录", "All Folders")}</option>
+              {folders.map((f) => (
+                <option key={f} value={f}>
+                  {f === "__root__" ? t("根目录", "Root") : f}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
         {loading ? (
-          <div className="py-16 text-center text-zinc-500 text-sm">{t("正在聚合 LoRA 档案...", "Aggregating LoRA archive...")}</div>
+          <div className="py-16 text-center text-zinc-500 text-sm">{t("正在扫描全部本地 LoRA 与资产记录...", "Scanning all local LoRAs & asset records...")}</div>
         ) : filtered.length === 0 ? (
           <div className="py-16 text-center text-zinc-500 text-sm">
-            {t("暂无 LoRA 使用记录（可在右上角直接添加本地 LoRA 进行配置）", "No LoRA records yet (add any installed LoRA above)")}
+            {t("没有符合条件的 LoRA（可清空搜索词或切换筛选条件）", "No matching LoRAs (try clearing search or filter)")}
           </div>
         ) : (
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             {filtered.map((row) => {
               const short = row.lora_name.split(/[\\/]/).pop() || row.lora_name;
-              const draft = drafts[row.lora_name] || {
-                trigger_words: row.trigger_words || "",
-                min_str: row.config_min !== null && row.config_min !== undefined ? String(row.config_min) : "",
-                max_str: row.config_max !== null && row.config_max !== undefined ? String(row.config_max) : "",
-                dirty: false,
-                saving: false,
-                savedOk: false,
-                err: "",
-              };
+              const draft = drafts[row.lora_name] || makeDefaultDraft(row);
               const hasManagedTrigger = Boolean((row.trigger_words || "").trim());
 
               return (
@@ -243,16 +441,40 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-purple-200 truncate flex items-center gap-2" title={row.lora_name}>
-                        <span className="truncate">{short}</span>
+                      <div className="text-sm font-semibold text-purple-200 truncate flex items-center gap-1.5 flex-wrap" title={row.lora_name}>
+                        <span className="truncate max-w-[300px]">{short}</span>
                         {hasManagedTrigger && (
                           <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px] font-medium flex items-center gap-0.5 shrink-0">
                             <Zap className="w-2.5 h-2.5" />
                             {t("自动触发词", "Auto-Trigger")}
                           </span>
                         )}
+                        {row.total_count === 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-400 text-[10px] font-normal shrink-0">
+                            {t("未出图", "Unused")}
+                          </span>
+                        )}
+                        {row.on_disk && (row.file_size || 0) > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/25 text-sky-300/80 text-[10px] font-mono font-normal flex items-center gap-0.5 shrink-0">
+                            <HardDrive className="w-2.5 h-2.5" />
+                            {formatBytes(row.file_size || 0)}
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[11px] text-zinc-500 truncate">{row.lora_name}</div>
+                      <div className="text-[11px] text-zinc-500 truncate flex items-center gap-2 mt-0.5">
+                        <span className="truncate">{row.lora_name}</span>
+                        {draft.infoUrl && (
+                          <a
+                            href={draft.infoUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-sky-400/80 hover:text-sky-300 inline-flex items-center gap-0.5 shrink-0"
+                            title={draft.infoUrl}
+                          >
+                            Civitai <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                        )}
+                      </div>
                     </div>
                     {row.total_count > 0 && (
                       <button
@@ -268,7 +490,7 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
                   {/* Trigger Words & Weight Bounds Config Panel */}
                   <div className="p-3 rounded-xl bg-[#0c101a] border border-zinc-800/90 space-y-2">
                     <div className="flex flex-wrap items-end gap-2">
-                      <div className="flex-1 min-w-[180px] space-y-1">
+                      <div className="flex-1 min-w-[160px] space-y-1">
                         <label className="text-[10px] text-zinc-400 flex items-center gap-1">
                           <Zap className="w-3 h-3 text-amber-400" />
                           {t("自动注入触发词（启用该 LoRA 时自动插在 ------ 之后）", "Auto Trigger Words (injected after ------ when enabled)")}
@@ -308,7 +530,25 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
 
                       <button
                         type="button"
-                        disabled={draft.saving || (!draft.dirty && !draft.err)}
+                        disabled={draft.lookingUp || draft.saving}
+                        onClick={() => handleLookupOnline(row.lora_name)}
+                        title={t(
+                          "通过 SHA256 哈希与关键词联网检索 Civitai 上的触发词和推荐权重上下限，并自动保存",
+                          "Lookup trigger words & recommended strength bounds on Civitai via SHA256 & keywords, then auto-save"
+                        )}
+                        className="h-8 px-2.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 disabled:opacity-40 text-xs font-medium text-sky-200 flex items-center gap-1 shrink-0 transition-colors"
+                      >
+                        {draft.lookingUp ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Globe className="w-3.5 h-3.5" />
+                        )}
+                        {draft.lookingUp ? t("检索中", "Finding") : t("联网检索", "Lookup")}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={draft.saving || draft.lookingUp || (!draft.dirty && !draft.err)}
                         onClick={() => handleSaveConfig(row.lora_name)}
                         className={`h-8 px-3 rounded-lg text-xs font-semibold flex items-center gap-1 shrink-0 transition-colors ${
                           draft.savedOk
@@ -322,6 +562,11 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
                         {draft.saving ? t("保存中", "Saving") : draft.savedOk ? t("已保存", "Saved") : t("保存", "Save")}
                       </button>
                     </div>
+                    {draft.infoMsg && (
+                      <div className="text-[11px] text-sky-300/90 flex items-center gap-1.5">
+                        <span>{draft.infoMsg}</span>
+                      </div>
+                    )}
                     {draft.err && <div className="text-[11px] text-rose-400">{draft.err}</div>}
                   </div>
 
@@ -334,7 +579,7 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
                     <div className="px-2.5 py-1.5 rounded-lg bg-[#0c0f17] border border-zinc-800/80">
                       <div className="text-zinc-500">{t("精选率", "Pick Rate")}</div>
                       <div className="text-emerald-300 font-mono font-semibold">
-                        {row.pick_rate}% ({row.pick_count})
+                        {row.total_count > 0 ? `${row.pick_rate}% (${row.pick_count})` : "-"}
                       </div>
                     </div>
                     <div className="px-2.5 py-1.5 rounded-lg bg-[#0c0f17] border border-zinc-800/80">
