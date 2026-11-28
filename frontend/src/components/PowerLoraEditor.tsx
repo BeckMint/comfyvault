@@ -72,19 +72,19 @@ function getEffectiveRange(
     autoRanges?.[base] ||
     autoRanges?.[baseLow];
   let baseRange: LoraRange;
-  if (session && typeof session.min === "number" && typeof session.max === "number" && session.max > session.min) {
+  if (session && typeof session.min === "number" && typeof session.max === "number" && session.max >= session.min) {
     baseRange = session;
   } else if (
     auto &&
     auto.source === "db" &&
     typeof auto.min === "number" &&
     typeof auto.max === "number" &&
-    auto.max > auto.min
+    auto.max >= auto.min
   ) {
     baseRange = auto;
-  } else if (custom && typeof custom.min === "number" && typeof custom.max === "number" && custom.max > custom.min) {
+  } else if (custom && typeof custom.min === "number" && typeof custom.max === "number" && custom.max >= custom.min) {
     baseRange = custom;
-  } else if (auto && typeof auto.min === "number" && typeof auto.max === "number" && auto.max > auto.min) {
+  } else if (auto && typeof auto.min === "number" && typeof auto.max === "number" && auto.max >= auto.min) {
     baseRange = auto;
   } else if (SLIDER_LORA_RE.test(loraName)) {
     baseRange = { min: -5, max: 8 };
@@ -173,7 +173,12 @@ export const PowerLoraEditor: React.FC<Props> = ({
   };
 
   const addLora = (loraName: string) => {
-    commitList([...loraList, { on: true, lora: loraName, strength: 0.8 }]);
+    const r = getEffectiveRange(loraName, 0.8, sessionRanges, customRanges, autoRanges);
+    const initStrength =
+      r.min === r.max
+        ? r.min
+        : Math.round(Math.min(r.max, Math.max(r.min, 0.8)) * 100) / 100;
+    commitList([...loraList, { on: true, lora: loraName, strength: initStrength }]);
     setAdding(false);
     setSearch("");
   };
@@ -204,7 +209,7 @@ export const PowerLoraEditor: React.FC<Props> = ({
   const saveConfig = async (loraName: string) => {
     const mn = Number(rangeMinDraft);
     const mx = Number(rangeMaxDraft);
-    if (Number.isNaN(mn) || Number.isNaN(mx) || mx <= mn) return;
+    if (Number.isNaN(mn) || Number.isNaN(mx) || mx < mn) return;
     const tw = triggerDraft.trim();
     const norm = loraName.replace(/\\/g, "/");
     const normLow = norm.toLowerCase();

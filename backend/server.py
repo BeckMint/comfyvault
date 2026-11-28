@@ -881,7 +881,7 @@ class VaultApp:
                     triggers[base_k] = tw_s
             cmin = cfg.get("min_strength")
             cmax = cfg.get("max_strength")
-            if cmin is not None and cmax is not None and float(cmax) > float(cmin):
+            if cmin is not None and cmax is not None and float(cmax) >= float(cmin):
                 rng_obj = {"min": float(cmin), "max": float(cmax), "source": "db"}
                 ranges[key] = rng_obj
                 base_k = key.split("/")[-1]
@@ -901,7 +901,7 @@ class VaultApp:
                     triggers[base] = tw_s
             cmin = cfg.get("min_strength")
             cmax = cfg.get("max_strength")
-            if cmin is not None and cmax is not None and float(cmax) > float(cmin):
+            if cmin is not None and cmax is not None and float(cmax) >= float(cmin):
                 rng_obj = {"min": float(cmin), "max": float(cmax), "source": "db"}
                 ranges[item] = rng_obj
                 ranges[norm] = rng_obj
@@ -1775,8 +1775,8 @@ class VaultApp:
         raw_max = body.get("max_strength")
         min_s = float(raw_min) if raw_min is not None and str(raw_min).strip() != "" else None
         max_s = float(raw_max) if raw_max is not None and str(raw_max).strip() != "" else None
-        if min_s is not None and max_s is not None and max_s <= min_s:
-            return web.json_response({"error": "权重上限必须大于下限"}, status=400)
+        if min_s is not None and max_s is not None and max_s < min_s:
+            return web.json_response({"error": "权重上限不能小于下限"}, status=400)
         item = await asyncio.to_thread(
             self.db.upsert_lora_config,
             lora_name,

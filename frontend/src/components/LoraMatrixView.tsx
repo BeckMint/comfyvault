@@ -144,8 +144,8 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
       updateDraft(loraName, { err: t("上下限必须为有效数字", "Min/Max must be valid numbers") });
       return;
     }
-    if (minVal !== null && maxVal !== null && maxVal <= minVal) {
-      updateDraft(loraName, { err: t("权重上限必须大于下限", "Max weight must be greater than Min") });
+    if (minVal !== null && maxVal !== null && maxVal < minVal) {
+      updateDraft(loraName, { err: t("权重上限不能小于下限", "Max weight cannot be less than Min") });
       return;
     }
     updateDraft(loraName, { saving: true, err: "", savedOk: false });
