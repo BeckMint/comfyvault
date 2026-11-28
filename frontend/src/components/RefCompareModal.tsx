@@ -1,5 +1,14 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Columns2, LayoutGrid, SlidersHorizontal, Wand2, X, ZoomIn, ZoomOut } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Columns2,
+  LayoutGrid,
+  Link2,
+  Link2Off,
+  RotateCcw,
+  SlidersHorizontal,
+  Wand2,
+  X,
+} from "lucide-react";
 import { useI18n } from "../i18n";
 import type { AssetDetail, AssetListItem, ReferenceImageEntry } from "../types";
 
@@ -8,6 +17,179 @@ interface Props {
   onClose: () => void;
   onOpenRemix?: () => void;
 }
+
+interface ViewTransform {
+  scale: number;
+  tx: number;
+  ty: number;
+}
+
+const DEFAULT_VIEW: ViewTransform = { scale: 1, tx: 0, ty: 0 };
+const MIN_SCALE = 1;
+const MAX_SCALE = 12;
+
+interface ZoomPanImageProps {
+  src: string;
+  alt: string;
+  view: ViewTransform;
+  onChangeView: (next: ViewTransform) => void;
+  onImageLoad?: (el: HTMLImageElement) => void;
+}
+
+const ZoomPanImage: React.FC<ZoomPanImageProps> = ({
+  src,
+  alt,
+  view,
+  onChangeView,
+  onImageLoad,
+}) => {
+  const { t } = useI18n();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<ViewTransform>(view);
+  viewRef.current = view;
+
+  const dragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    baseTx: number;
+    baseTy: number;
+  }>({ active: false, startX: 0, startY: 0, baseTx: 0, baseTy: 0 });
+  const [dragging, setDragging] = useState(false);
+
+  const clampTransform = useCallback((scale: number, tx: number, ty: number): ViewTransform => {
+    const s = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+    if (s <= 1.001) {
+      return { scale: 1, tx: 0, ty: 0 };
+    }
+    const el = containerRef.current;
+    if (!el) return { scale: s, tx, ty };
+    const maxX = (el.clientWidth * (s - 1)) / 2 + 80;
+    const maxY = (el.clientHeight * (s - 1)) / 2 + 80;
+    return {
+      scale: s,
+      tx: Math.min(maxX, Math.max(-maxX, tx)),
+      ty: Math.min(maxY, Math.max(-maxY, ty)),
+    };
+  }, []);
+
+  // Non-passive wheel listener for smooth cursor-anchored zoom
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const cur = viewRef.current;
+      const rect = el.getBoundingClientRect();
+      // Pointer offset relative to viewport center
+      const px = e.clientX - (rect.left + rect.width / 2);
+      const py = e.clientY - (rect.top + rect.height / 2);
+
+      const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      const nextScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, cur.scale * factor));
+      if (Math.abs(nextScale - cur.scale) < 0.0001) return;
+
+      const ratio = nextScale / cur.scale;
+      const nextTx = px - (px - cur.tx) * ratio;
+      const nextTy = py - (py - cur.ty) * ratio;
+      onChangeView(clampTransform(nextScale, nextTx, nextTy));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [clampTransform, onChangeView]);
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if (viewRef.current.scale <= 1.001) return;
+    e.preventDefault();
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      baseTx: viewRef.current.tx,
+      baseTy: viewRef.current.ty,
+    };
+    setDragging(true);
+  };
+
+  useEffect(() => {
+    if (!dragging) return;
+    const onMove = (e: MouseEvent) => {
+      if (!dragRef.current.active) return;
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      const cur = viewRef.current;
+      onChangeView(clampTransform(cur.scale, dragRef.current.baseTx + dx, dragRef.current.baseTy + dy));
+    };
+    const onUp = () => {
+      dragRef.current.active = false;
+      setDragging(false);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [dragging, clampTransform, onChangeView]);
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const cur = viewRef.current;
+    if (cur.scale > 1.05) {
+      onChangeView(DEFAULT_VIEW);
+      return;
+    }
+    const el = containerRef.current;
+    if (!el) {
+      onChangeView({ scale: 2.5, tx: 0, ty: 0 });
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const px = e.clientX - (rect.left + rect.width / 2);
+    const py = e.clientY - (rect.top + rect.height / 2);
+    const targetScale = 2.5;
+    const nextTx = px - px * targetScale;
+    const nextTy = py - py * targetScale;
+    onChangeView(clampTransform(targetScale, nextTx, nextTy));
+  };
+
+  const isZoomed = view.scale > 1.01;
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseDown={handleMouseDown}
+      onDoubleClick={handleDoubleClick}
+      className={`relative flex-1 min-h-0 flex items-center justify-center p-2 overflow-hidden select-none ${
+        isZoomed ? (dragging ? "cursor-grabbing" : "cursor-grab") : "cursor-zoom-in"
+      }`}
+      title={t(
+        "滚轮缩放 · 左键拖拽平移 · 双击切换放大/还原",
+        "Scroll to zoom · Left-drag to pan · Double-click to zoom/reset"
+      )}
+    >
+      <img
+        src={src}
+        alt={alt}
+        draggable={false}
+        onLoad={(e) => onImageLoad?.(e.currentTarget)}
+        style={{
+          transform: `translate3d(${view.tx}px, ${view.ty}px, 0) scale(${view.scale})`,
+          transformOrigin: "center center",
+          willChange: "transform",
+        }}
+        className="max-w-full max-h-full object-contain rounded-lg pointer-events-none select-none"
+      />
+      {isZoomed && (
+        <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/75 border border-zinc-700/80 text-[11px] font-mono text-zinc-200 pointer-events-none">
+          {Math.round(view.scale * 100)}%
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix }) => {
   const { t } = useI18n();
@@ -33,13 +215,14 @@ export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix 
   const [mode, setMode] = useState<"grid" | "split" | "slider">(isMulti ? "grid" : "split");
   const [activeRefIdx, setActiveRefIdx] = useState(0);
   const [sliderPos, setSliderPos] = useState(50);
-  const [zoomFull, setZoomFull] = useState(false);
+  const [syncZoom, setSyncZoom] = useState(false);
+  const [views, setViews] = useState<Record<string, ViewTransform>>({});
   const [refDimsMap, setRefDimsMap] = useState<Record<string, { w: number; h: number }>>({});
 
   useEffect(() => {
     setMode(refList.length > 1 ? "grid" : "split");
     setActiveRefIdx(0);
-    setZoomFull(false);
+    setViews({});
   }, [detail.id, refList.length]);
 
   useEffect(() => {
@@ -53,6 +236,34 @@ export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  const getView = useCallback(
+    (key: string): ViewTransform => {
+      if (syncZoom) return views.__sync__ || DEFAULT_VIEW;
+      return views[key] || DEFAULT_VIEW;
+    },
+    [syncZoom, views]
+  );
+
+  const setViewFor = useCallback(
+    (key: string, next: ViewTransform) => {
+      if (syncZoom) {
+        setViews((prev) => ({ ...prev, __sync__: next }));
+      } else {
+        setViews((prev) => ({ ...prev, [key]: next }));
+      }
+    },
+    [syncZoom]
+  );
+
+  const hasAnyZoom = useMemo(
+    () => Object.values(views).some((v) => v && v.scale > 1.01),
+    [views]
+  );
+
+  const resetAllViews = useCallback(() => {
+    setViews({});
+  }, []);
 
   if (refList.length === 0) return null;
 
@@ -171,15 +382,36 @@ export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix 
               )}
             </div>
 
-            {mode === "split" && (
-              <button
-                type="button"
-                onClick={() => setZoomFull((v) => !v)}
-                className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 flex items-center gap-1"
-              >
-                {zoomFull ? <ZoomOut className="w-3.5 h-3.5" /> : <ZoomIn className="w-3.5 h-3.5" />}
-                {zoomFull ? t("适应窗口", "Fit") : t("原图滚动", "100%")}
-              </button>
+            {mode !== "slider" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSyncZoom((v) => !v)}
+                  title={
+                    syncZoom
+                      ? t("当前为同步缩放平移（点击切换为各图独立缩放）", "Synced zoom & pan active (click for independent zoom)")
+                      : t("当前为各图独立滚轮缩放平移（点击开启双图同步缩放）", "Independent zoom & pan (click to sync all panes)")
+                  }
+                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] flex items-center gap-1 transition-colors ${
+                    syncZoom
+                      ? "bg-emerald-600/25 border-emerald-500/50 text-emerald-200"
+                      : "bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200"
+                  }`}
+                >
+                  {syncZoom ? <Link2 className="w-3.5 h-3.5" /> : <Link2Off className="w-3.5 h-3.5" />}
+                  {syncZoom ? t("同步缩放", "Synced") : t("独立缩放", "Independent")}
+                </button>
+                {hasAnyZoom && (
+                  <button
+                    type="button"
+                    onClick={resetAllViews}
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    {t("还原缩放", "Reset")}
+                  </button>
+                )}
+              </>
             )}
 
             {onOpenRemix && ("has_raw_prompt" in detail ? detail.has_raw_prompt : true) && (
@@ -215,6 +447,7 @@ export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix 
           >
             {refList.map((refItem, idx) => {
               const dims = refDimsMap[refItem.url];
+              const paneKey = `grid-ref-${idx}`;
               return (
                 <div
                   key={`${refItem.url}-${idx}`}
@@ -235,12 +468,13 @@ export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix 
                       </span>
                     )}
                   </div>
-                  <div className="flex-1 min-h-0 flex items-center justify-center p-2 overflow-hidden bg-[#07090e]">
-                    <img
+                  <div className="flex-1 min-h-0 flex bg-[#07090e]">
+                    <ZoomPanImage
                       src={refItem.url}
                       alt={refItem.label || `Reference ${idx + 1}`}
-                      onLoad={(e) => recordRefDims(refItem.url, e.currentTarget)}
-                      className="max-w-full max-h-full object-contain rounded-lg"
+                      view={getView(paneKey)}
+                      onChangeView={(next) => setViewFor(paneKey, next)}
+                      onImageLoad={(el) => recordRefDims(refItem.url, el)}
                     />
                   </div>
                 </div>
@@ -262,20 +496,23 @@ export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix 
                   {detail.width}×{detail.height}
                 </span>
               </div>
-              <div className="flex-1 min-h-0 flex items-center justify-center p-2 overflow-hidden bg-[#07090e]">
+              <div className="flex-1 min-h-0 flex bg-[#07090e]">
                 {detail.media_type === "video" ? (
-                  <video
-                    src={detail.media_url}
-                    controls
-                    autoPlay
-                    playsInline
-                    className="max-w-full max-h-full object-contain rounded-lg"
-                  />
+                  <div className="flex-1 min-h-0 flex items-center justify-center p-2 overflow-hidden">
+                    <video
+                      src={detail.media_url}
+                      controls
+                      autoPlay
+                      playsInline
+                      className="max-w-full max-h-full object-contain rounded-lg"
+                    />
+                  </div>
                 ) : (
-                  <img
+                  <ZoomPanImage
                     src={detail.media_url}
                     alt={detail.filename}
-                    className="max-w-full max-h-full object-contain rounded-lg"
+                    view={getView("grid-out")}
+                    onChangeView={(next) => setViewFor("grid-out", next)}
                   />
                 )}
               </div>
@@ -305,18 +542,13 @@ export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix 
                   </span>
                 )}
               </div>
-              <div
-                className={`flex-1 min-h-0 flex items-center justify-center p-2 ${
-                  zoomFull ? "overflow-auto items-start justify-start" : "overflow-hidden"
-                }`}
-              >
-                <img
-                  src={activeRef.url}
-                  alt={activeRef.label || "Reference"}
-                  onLoad={(e) => recordRefDims(activeRef.url, e.currentTarget)}
-                  className={zoomFull ? "max-w-none" : "max-w-full max-h-full object-contain rounded-lg"}
-                />
-              </div>
+              <ZoomPanImage
+                src={activeRef.url}
+                alt={activeRef.label || "Reference"}
+                view={getView("split-left")}
+                onChangeView={(next) => setViewFor("split-left", next)}
+                onImageLoad={(el) => recordRefDims(activeRef.url, el)}
+              />
             </div>
 
             {/* Right: Generated Image */}
@@ -329,12 +561,8 @@ export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix 
                   {detail.width}×{detail.height}
                 </span>
               </div>
-              <div
-                className={`flex-1 min-h-0 flex items-center justify-center p-2 ${
-                  zoomFull ? "overflow-auto items-start justify-start" : "overflow-hidden"
-                }`}
-              >
-                {detail.media_type === "video" ? (
+              {detail.media_type === "video" ? (
+                <div className="flex-1 min-h-0 flex items-center justify-center p-2 overflow-hidden">
                   <video
                     src={detail.media_url}
                     controls
@@ -342,58 +570,66 @@ export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix 
                     playsInline
                     className="max-w-full max-h-full object-contain rounded-lg"
                   />
-                ) : (
-                  <img
-                    src={detail.media_url}
-                    alt={detail.filename}
-                    className={zoomFull ? "max-w-none" : "max-w-full max-h-full object-contain rounded-lg"}
-                  />
-                )}
-              </div>
+                </div>
+              ) : (
+                <ZoomPanImage
+                  src={detail.media_url}
+                  alt={detail.filename}
+                  view={getView("split-right")}
+                  onChangeView={(next) => setViewFor("split-right", next)}
+                />
+              )}
             </div>
           </div>
         ) : (
-          /* Overlay Slider Mode */
-          <div className="flex-1 min-h-0 flex flex-col bg-[#07090e] p-4 gap-3">
-            <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden rounded-xl border border-zinc-800 bg-black/50 select-none">
+          /* Interactive Overlay Slider Mode */
+          <div className="flex-1 min-h-0 flex flex-col items-center justify-center bg-[#07090e] p-4 overflow-hidden">
+            <div className="relative max-w-full max-h-full flex items-center justify-center select-none overflow-hidden rounded-xl border border-zinc-800">
+              {/* Base: Generated Image */}
               <img
                 src={detail.media_url}
                 alt={detail.filename}
-                className="max-w-full max-h-full object-contain pointer-events-none"
+                className="max-w-[88vw] max-h-[76vh] object-contain block pointer-events-none"
               />
+              {/* Clipped Overlay: Reference Image */}
               <div
-                className="absolute inset-0 flex items-center justify-center overflow-hidden pointer-events-none"
+                className="absolute inset-0 overflow-hidden pointer-events-none"
                 style={{ clipPath: `inset(0 ${100 - sliderPos}% 0 0)` }}
               >
                 <img
                   src={activeRef.url}
                   alt={activeRef.label || "Reference"}
-                  className="max-w-full max-h-full object-contain"
+                  onLoad={(e) => recordRefDims(activeRef.url, e.currentTarget)}
+                  className="w-full h-full object-contain block"
                 />
               </div>
-              {/* Vertical divider line */}
+              {/* Divider Line */}
               <div
-                className="absolute top-0 bottom-0 w-0.5 bg-indigo-400 shadow-[0_0_10px_rgba(99,102,241,0.9)] pointer-events-none"
+                className="absolute top-0 bottom-0 w-0.5 bg-white/90 shadow-[0_0_10px_rgba(0,0,0,0.9)] pointer-events-none"
                 style={{ left: `${sliderPos}%` }}
-              />
-              <span className="absolute top-3 left-3 px-2 py-0.5 rounded bg-black/70 border border-amber-500/40 text-[11px] text-amber-200 font-semibold pointer-events-none">
-                {isMulti ? t(`参考图 ${activeRefIdx + 1}`, `Ref ${activeRefIdx + 1}`) : t("原图", "Reference")}
+              >
+                <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-indigo-600 border-2 border-white text-white flex items-center justify-center shadow-lg text-[10px] font-bold">
+                  ⇄
+                </div>
+              </div>
+              <span className="absolute top-3 left-3 px-2 py-0.5 rounded bg-black/70 border border-amber-500/40 text-amber-200 text-[11px] font-semibold pointer-events-none">
+                {isMulti ? t(`参考图 ${activeRefIdx + 1}`, `Ref ${activeRefIdx + 1}`) : t("参考原图", "Reference")}
               </span>
-              <span className="absolute top-3 right-3 px-2 py-0.5 rounded bg-black/70 border border-indigo-500/40 text-[11px] text-indigo-200 font-semibold pointer-events-none">
-                {t("成品图", "Generated")}
+              <span className="absolute top-3 right-3 px-2 py-0.5 rounded bg-black/70 border border-indigo-500/40 text-indigo-200 text-[11px] font-semibold pointer-events-none">
+                {t("生成成品", "Generated")}
               </span>
-            </div>
-            <div className="flex items-center gap-3 px-2 shrink-0">
-              <span className="text-[11px] text-amber-300 shrink-0">{t("原图", "Ref")}</span>
               <input
                 type="range"
                 min={0}
                 max={100}
                 value={sliderPos}
                 onChange={(e) => setSliderPos(Number(e.target.value))}
-                className="flex-1 accent-indigo-500"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize"
+                aria-label="Compare slider"
               />
-              <span className="text-[11px] text-indigo-300 shrink-0">{t("成品图", "Out")}</span>
+            </div>
+            <div className="mt-2 text-[11px] text-zinc-400">
+              {t("左右拖动画面中的分隔线，实时对比构图、姿势与细节差异", "Drag horizontally across the image to compare composition, pose, and details")}
             </div>
           </div>
         )}
