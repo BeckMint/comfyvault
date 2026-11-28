@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Globe,
   HardDrive,
@@ -12,6 +14,7 @@ import {
   Sparkles,
   Square,
   Star,
+  X,
   Zap,
 } from "lucide-react";
 import { api, formatBytes, formatTime } from "../api";
@@ -53,6 +56,33 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
   const [batchTotal, setBatchTotal] = useState(0);
   const [batchMatched, setBatchMatched] = useState(0);
   const batchCancelRef = useRef(false);
+
+  // Full-res original preview modal for sample thumbnails (double-click)
+  const [previewState, setPreviewState] = useState<{
+    loraName: string;
+    samples: LoraMatrixRow["samples"];
+    index: number;
+  } | null>(null);
+  const clickTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!previewState) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPreviewState(null);
+      } else if (e.key === "ArrowLeft") {
+        setPreviewState((prev) =>
+          prev ? { ...prev, index: (prev.index - 1 + prev.samples.length) % prev.samples.length } : null
+        );
+      } else if (e.key === "ArrowRight") {
+        setPreviewState((prev) =>
+          prev ? { ...prev, index: (prev.index + 1) % prev.samples.length } : null
+        );
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewState]);
 
   const makeDefaultDraft = (r?: LoraMatrixRow): DraftCfg => ({
     trigger_words: r?.trigger_words || "",
@@ -599,13 +629,34 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
                   {/* Top Samples */}
                   {row.samples.length > 0 && (
                     <div className="grid grid-cols-6 gap-2">
-                      {row.samples.map((s) => (
+                      {row.samples.map((s, sIdx) => (
                         <button
                           key={s.id}
                           type="button"
-                          onClick={() => onSelectAssetId(s.id)}
+                          onClick={() => {
+                            if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
+                            clickTimerRef.current = window.setTimeout(() => {
+                              clickTimerRef.current = null;
+                              onSelectAssetId(s.id);
+                            }, 220);
+                          }}
+                          onDoubleClick={(e) => {
+                            e.preventDefault();
+                            if (clickTimerRef.current) {
+                              window.clearTimeout(clickTimerRef.current);
+                              clickTimerRef.current = null;
+                            }
+                            setPreviewState({
+                              loraName: row.lora_name,
+                              samples: row.samples,
+                              index: sIdx,
+                            });
+                          }}
                           className="group relative aspect-square rounded-lg overflow-hidden bg-[#0a0c12] border border-zinc-800 hover:border-indigo-400"
-                          title={t(`${s.filename} | 权重: ${s.strength_model}`, `${s.filename} | Weight: ${s.strength_model}`)}
+                          title={t(
+                            `${s.filename} | 权重: ${s.strength_model}（双击查看原图，单击跳转资产库）`,
+                            `${s.filename} | Weight: ${s.strength_model} (Double-click for original, click to locate in Gallery)`
+                          )}
                         >
                           <img src={s.thumb_url} alt={s.filename} loading="lazy" className="w-full h-full object-cover" />
                           <span className="absolute bottom-0.5 left-0.5 px-1 rounded bg-black/75 text-[9px] font-mono text-purple-200">
@@ -627,6 +678,110 @@ export const LoraMatrixView: React.FC<Props> = ({ onSelectLora, onSelectAssetId 
           </div>
         )}
       </div>
+
+      {/* Full-Resolution Original Preview Modal */}
+      {previewState && (() => {
+        const cur = previewState.samples[previewState.index];
+        if (!cur) return null;
+        const mediaUrl = `/api/media/${cur.id}`;
+        const hasMulti = previewState.samples.length > 1;
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/90 flex flex-col"
+            onClick={() => setPreviewState(null)}
+          >
+            <div
+              className="h-12 px-4 border-b border-zinc-800/80 bg-[#0d1018]/90 flex items-center justify-between gap-3 shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center gap-2.5 min-w-0 text-xs">
+                <span className="font-semibold text-zinc-100 truncate">{cur.filename}</span>
+                <span className="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-500/35 text-purple-200 font-mono text-[11px] shrink-0">
+                  {previewState.loraName.split(/[\\/]/).pop()} · {cur.strength_model}
+                </span>
+                {hasMulti && (
+                  <span className="text-zinc-500 font-mono shrink-0">
+                    {previewState.index + 1} / {previewState.samples.length}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = cur.id;
+                    setPreviewState(null);
+                    onSelectAssetId(id);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/45 border border-indigo-500/40 text-xs text-indigo-200 flex items-center gap-1"
+                >
+                  {t("在资产库中查看详情", "Inspect in Gallery")}
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewState(null)}
+                  className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 relative flex items-center justify-center p-4">
+              {hasMulti && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPreviewState((prev) =>
+                      prev ? { ...prev, index: (prev.index - 1 + prev.samples.length) % prev.samples.length } : null
+                    );
+                  }}
+                  className="absolute left-4 z-10 p-2.5 rounded-full bg-black/65 hover:bg-indigo-600/80 border border-zinc-700 text-white transition-colors"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+              )}
+
+              {cur.media_type === "video" ? (
+                <video
+                  key={mediaUrl}
+                  src={mediaUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  onClick={(e) => e.stopPropagation()}
+                  className="max-w-full max-h-full rounded-xl shadow-2xl object-contain"
+                />
+              ) : (
+                <img
+                  key={mediaUrl}
+                  src={mediaUrl}
+                  alt={cur.filename}
+                  onClick={(e) => e.stopPropagation()}
+                  className="max-w-full max-h-full rounded-xl shadow-2xl object-contain select-none"
+                />
+              )}
+
+              {hasMulti && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPreviewState((prev) =>
+                      prev ? { ...prev, index: (prev.index + 1) % prev.samples.length } : null
+                    );
+                  }}
+                  className="absolute right-4 z-10 p-2.5 rounded-full bg-black/65 hover:bg-indigo-600/80 border border-zinc-700 text-white transition-colors"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
