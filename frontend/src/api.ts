@@ -9,8 +9,52 @@ import type {
   WorkflowFileItem,
 } from "./types";
 
+function isNetworkError(err: unknown): boolean {
+  if (!err) return false;
+  const msg = String((err as any)?.message || err).toLowerCase();
+  return (
+    err instanceof TypeError ||
+    msg.includes("failed to fetch") ||
+    msg.includes("networkerror") ||
+    msg.includes("load failed") ||
+    msg.includes("network request failed") ||
+    msg.includes("err_connection_refused")
+  );
+}
+
+function serverStartingError(): Error {
+  let isEn = false;
+  try {
+    isEn = localStorage.getItem("comfyvault_lang") === "en";
+  } catch {}
+  return new Error(
+    isEn
+      ? "ComfyVault server is starting or restarting, please wait 2-3s and retry"
+      : "ComfyVault 服务正在启动或重启中，请稍候 2~3 秒后重试"
+  );
+}
+
+async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
+  const method = (init?.method || "GET").toUpperCase();
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    if (!isNetworkError(err)) throw err;
+    if (method === "GET") {
+      await new Promise((r) => setTimeout(r, 700));
+      try {
+        return await fetch(url, init);
+      } catch (err2) {
+        if (isNetworkError(err2)) throw serverStartingError();
+        throw err2;
+      }
+    }
+    throw serverStartingError();
+  }
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     ...init,
   });
@@ -167,7 +211,7 @@ export const api = {
     const fd = new FormData();
     fd.append("path", path);
     fd.append("image", file);
-    const res = await fetch("/api/workflows/icon", { method: "POST", body: fd });
+    const res = await safeFetch("/api/workflows/icon", { method: "POST", body: fd });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data as { ok: boolean; icon_url: string };
@@ -208,7 +252,7 @@ export const api = {
   uploadComfyImage: async (file: File) => {
     const fd = new FormData();
     fd.append("image", file);
-    const res = await fetch("/api/comfy/upload-image", { method: "POST", body: fd });
+    const res = await safeFetch("/api/comfy/upload-image", { method: "POST", body: fd });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data as { name: string; subfolder?: string; type?: string };
@@ -373,7 +417,7 @@ export const api = {
       if (payload.lang_pref) fd.append("lang_pref", payload.lang_pref);
       fd.append("show_window", payload.show_window ? "true" : "false");
       fd.append("image", payload.image);
-      const res = await fetch("/api/prompt-converter/convert", { method: "POST", body: fd });
+      const res = await safeFetch("/api/prompt-converter/convert", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       return data as ConvertRes;

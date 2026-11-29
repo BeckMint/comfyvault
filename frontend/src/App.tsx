@@ -141,6 +141,7 @@ export default function App() {
   });
 
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
+  const [serverReconnecting, setServerReconnecting] = useState(false);
   const toastTimer = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string, tone: "ok" | "err" = "ok") => {
@@ -200,11 +201,22 @@ export default function App() {
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let alive = true;
+    let hadDisconnected = false;
 
     const connect = () => {
       if (!alive) return;
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
       ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+
+      ws.onopen = () => {
+        if (!alive) return;
+        setServerReconnecting(false);
+        if (hadDisconnected) {
+          hadDisconnected = false;
+          loadFacetsRef.current();
+          loadAssetsRef.current(true);
+        }
+      };
 
       ws.onmessage = (ev) => {
         try {
@@ -243,7 +255,9 @@ export default function App() {
 
       ws.onclose = () => {
         if (alive) {
-          reconnectTimer = window.setTimeout(connect, 2500);
+          hadDisconnected = true;
+          setServerReconnecting(true);
+          reconnectTimer = window.setTimeout(connect, 1500);
         }
       };
     };
@@ -421,6 +435,18 @@ export default function App() {
           }
         }}
       />
+
+      {serverReconnecting && (
+        <div className="px-4 py-1.5 bg-amber-500/15 border-b border-amber-500/35 text-amber-200 text-xs flex items-center justify-center gap-2 shrink-0">
+          <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+          <span>
+            {t(
+              "ComfyVault 服务正在启动 / 重启中，请稍候片刻，就绪后将自动恢复连接...",
+              "ComfyVault server is starting / restarting — reconnecting automatically..."
+            )}
+          </span>
+        </div>
+      )}
 
       <LiveProgressBar
         status={comfyStatus}
