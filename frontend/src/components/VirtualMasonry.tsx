@@ -70,7 +70,44 @@ const AssetCard = React.memo(function AssetCard({
   const { item, x, y, w, h } = placed;
   const mediaH = h - FOOTER_H;
   const [videoActivated, setVideoActivated] = useState(false);
+  const [thumbStep, setThumbStep] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setThumbStep(0);
+    if (retryTimerRef.current) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    return () => {
+      if (retryTimerRef.current) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, [item.id, item.thumb_url]);
+
+  const resolvedThumbSrc =
+    thumbStep === 0
+      ? item.thumb_url
+      : thumbStep === 1
+      ? `/api/thumb-by-id/${item.id}?r=1`
+      : thumbStep === 2
+      ? `/api/thumb-by-id/${item.id}?r=2`
+      : item.media_type === "image"
+      ? item.media_url
+      : `/api/thumb-by-id/${item.id}?r=3`;
+
+  const handleThumbError = () => {
+    if (thumbStep >= 3) return;
+    if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+    const delay = thumbStep === 0 ? 500 : thumbStep === 1 ? 1400 : 800;
+    retryTimerRef.current = window.setTimeout(() => {
+      retryTimerRef.current = null;
+      setThumbStep((s) => (s < 3 ? s + 1 : s));
+    }, delay);
+  };
 
   useEffect(() => {
     if (isPlayingVideo && !videoActivated) {
@@ -119,10 +156,11 @@ const AssetCard = React.memo(function AssetCard({
       {/* Media Box */}
       <div className="relative w-full bg-[#0e1017] overflow-hidden" style={{ height: mediaH }}>
         <img
-          src={item.thumb_url}
+          src={resolvedThumbSrc}
           alt={item.filename}
           loading="lazy"
           decoding="async"
+          onError={handleThumbError}
           className="w-full h-full object-cover block"
           draggable={false}
         />

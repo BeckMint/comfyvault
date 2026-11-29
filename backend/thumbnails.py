@@ -1,5 +1,7 @@
 import hashlib
+import os
 import subprocess
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -22,7 +24,7 @@ def ensure_thumbnail(file_path: Path, rel_path: str, mtime_ns: int, file_size: i
         return tname
 
     ext = file_path.suffix.lower()
-    tmp_path = out_path.with_suffix(".tmp.webp")
+    tmp_path = out_path.with_name(f"{out_path.stem}.{os.getpid()}.{threading.get_ident()}.tmp.webp")
     try:
         if ext in VIDEO_EXTS:
             # Fast single-frame extraction via ffmpeg
