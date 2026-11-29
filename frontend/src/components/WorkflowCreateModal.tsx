@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookMarked,
+  ClipboardPaste,
   FileCode2,
   Folder,
   GripVertical,
@@ -542,6 +543,61 @@ export const WorkflowCreateModal: React.FC<Props> = ({
     }
   };
 
+  const activeImageTargetRef = useRef<{ nid: string; key: string } | null>(null);
+
+  const normalizeClipboardImageFile = (blob: Blob, fallbackExt = "png"): File => {
+    const rawType = blob.type || `image/${fallbackExt}`;
+    const ext = (rawType.split("/")[1] || fallbackExt).replace("jpeg", "jpg").replace(/[^a-z0-9]/gi, "") || "png";
+    const name = `clipboard_${Date.now()}.${ext}`;
+    return new File([blob], name, { type: rawType });
+  };
+
+  const handlePasteImageForNode = async (nid: string, key: string) => {
+    activeImageTargetRef.current = { nid, key };
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== "function") {
+      onError(t("当前浏览器不支持一键读取剪贴板，请直接按 Ctrl+V 粘贴图片", "Clipboard read API unavailable — press Ctrl+V directly to paste"));
+      return;
+    }
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((tp) => tp.startsWith("image/"));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const file = normalizeClipboardImageFile(blob);
+          await handleUploadImageForNode(nid, key, file);
+          return;
+        }
+      }
+      onError(t("剪贴板中没有图片，请先截图或复制一张图片", "No image found in clipboard"));
+    } catch (e: any) {
+      onError(
+        t(
+          "无法读取剪贴板权限，请直接点击此处后按 Ctrl+V 粘贴",
+          "Clipboard access denied — click here and press Ctrl+V instead"
+        )
+      );
+    }
+  };
+
+  const handlePasteEventForNode = (nid: string, key: string, e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.kind === "file" && it.type.startsWith("image/")) {
+        const blob = it.getAsFile();
+        if (blob) {
+          e.preventDefault();
+          e.stopPropagation();
+          const file = normalizeClipboardImageFile(blob);
+          handleUploadImageForNode(nid, key, file);
+          return;
+        }
+      }
+    }
+  };
+
   const insertSnippet = (content: string) => {
     if (!focusedField || !promptJson) {
       onError(t("请先点击一个提示词输入框", "Please click a prompt input box first"));
@@ -582,6 +638,56 @@ export const WorkflowCreateModal: React.FC<Props> = ({
         return compareNodeId(a.nid, b.nid);
       });
   }, [promptJson, uiTitles, nodeFilter, pinnedNodeList]);
+
+  // Global Ctrl+V paste support for LoadImage nodes in this modal
+  useEffect(() => {
+    const onWindowPaste = (e: ClipboardEvent) => {
+      if (iconModalTarget || aiWriterTarget || assetPickerTarget) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      let imageBlob: File | null = null;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it.kind === "file" && it.type.startsWith("image/")) {
+          imageBlob = it.getAsFile();
+          if (imageBlob) break;
+        }
+      }
+      if (!imageBlob) return;
+
+      // Find target LoadImage node: active/hovered/focused target if valid, else first LoadImage node
+      let target = activeImageTargetRef.current;
+      const isValidTarget =
+        target &&
+        editableNodes.some(
+          (n) =>
+            n.nid === target!.nid &&
+            n.class_type.toLowerCase().includes("loadimage") &&
+            n.fields.some(([k]) => k === target!.key)
+        );
+      if (!isValidTarget) {
+        target = null;
+        for (const n of editableNodes) {
+          if (!n.class_type.toLowerCase().includes("loadimage")) continue;
+          const imgField = n.fields.find(([k]) => {
+            const kl = k.toLowerCase();
+            return kl === "image" || kl === "widget_0";
+          });
+          if (imgField) {
+            target = { nid: n.nid, key: imgField[0] };
+            break;
+          }
+        }
+      }
+      if (!target) return;
+
+      e.preventDefault();
+      const file = normalizeClipboardImageFile(imageBlob);
+      handleUploadImageForNode(target.nid, target.key, file);
+    };
+    window.addEventListener("paste", onWindowPaste);
+    return () => window.removeEventListener("paste", onWindowPaste);
+  }, [editableNodes, iconModalTarget, aiWriterTarget, assetPickerTarget]);
 
   const filteredFiles = useMemo(() => {
     const q = fileSearch.trim().toLowerCase();
@@ -1095,9 +1201,92 @@ export const WorkflowCreateModal: React.FC<Props> = ({
                           if (typeof val === "number") {
                             const isFloat =
                               !Number.isInteger(val) ||
-                              ["cfg", "denoise", "strength", "weight", "guidance"].some((w) => kl.includes(w));
+                              ["cfg", "denoise", "strength", "weight", "guidance", "scale", "factor", "megapixel"].some((w) =>
+                                kl.includes(w)
+                              );
                             const isSeed =
                               kl === "seed" || kl === "noise_seed" || kl === "seed_num" || kl === "random_seed";
+                            const isSteps = kl === "steps";
+                            const useSlider = (isFloat || isSteps) && !isSeed;
+
+                            if (useSlider) {
+                              let sMin = 0;
+                              let sMax = Math.max(2, Math.ceil(val * 2 * 10) / 10);
+                              let sStep = isSteps ? 1 : 0.05;
+
+                              if (kl.includes("denoise")) {
+                                sMin = 0;
+                                sMax = 1;
+                                sStep = 0.01;
+                              } else if (kl.includes("cfg") || kl.includes("guidance")) {
+                                sMin = 1;
+                                sMax = Math.max(10, Math.ceil(val));
+                                sStep = 0.1;
+                              } else if (kl.includes("megapixel")) {
+                                sMin = 0.5;
+                                sMax = Math.max(4, Math.ceil(val));
+                                sStep = 0.1;
+                              } else if (isSteps) {
+                                sMin = 1;
+                                sMax = Math.max(50, Math.ceil(val));
+                                sStep = 1;
+                              } else if (kl.includes("strength") || kl.includes("weight")) {
+                                sMin = 0;
+                                sMax = Math.max(2, Math.ceil(val * 10) / 10);
+                                sStep = 0.05;
+                                const titleStr = String(node.title || "");
+                                const rangeMatch = titleStr.match(/(\d+(?:\.\d+)?)\s*[~～]\s*(\d+(?:\.\d+)?)/);
+                                if (rangeMatch) {
+                                  const pMin = Number(rangeMatch[1]);
+                                  const pMax = Number(rangeMatch[2]);
+                                  if (Number.isFinite(pMin) && Number.isFinite(pMax) && pMax > pMin) {
+                                    sMin = pMin;
+                                    sMax = pMax;
+                                  }
+                                }
+                                const capMatch = titleStr.match(/上限\s*(\d+(?:\.\d+)?)/);
+                                if (capMatch) {
+                                  const pCap = Number(capMatch[1]);
+                                  if (Number.isFinite(pCap) && pCap > sMax) sMax = pCap;
+                                }
+                              }
+                              if (val < sMin) sMin = Math.floor(val * 10) / 10;
+                              if (val > sMax) sMax = Math.ceil(val * 10) / 10;
+
+                              return (
+                                <div key={key} className="space-y-1">
+                                  <div className="flex items-center justify-between text-[11px]">
+                                    <span className="text-zinc-400 font-mono">{key}</span>
+                                    <span className="text-[10px] text-zinc-500 font-mono">
+                                      {sMin} ~ {sMax}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2.5">
+                                    <input
+                                      type="range"
+                                      min={sMin}
+                                      max={sMax}
+                                      step={sStep}
+                                      value={val}
+                                      onChange={(e) => updateInput(node.nid, key, Number(e.target.value))}
+                                      className="flex-1 h-1.5 accent-indigo-500 cursor-pointer"
+                                    />
+                                    <input
+                                      type="number"
+                                      min={sMin}
+                                      max={sMax}
+                                      step={sStep}
+                                      value={val}
+                                      onChange={(e) =>
+                                        updateInput(node.nid, key, e.target.value === "" ? sMin : Number(e.target.value))
+                                      }
+                                      className="w-16 h-8 px-2 rounded-lg bg-[#0d1018] border border-zinc-700 focus:border-indigo-500 focus:outline-none text-xs font-mono text-zinc-100 text-right shrink-0"
+                                    />
+                                  </div>
+                                </div>
+                              );
+                            }
+
                             return (
                               <div key={key} className="space-y-1">
                                 <div className="flex items-center justify-between text-[11px]">
@@ -1128,15 +1317,22 @@ export const WorkflowCreateModal: React.FC<Props> = ({
                             return null;
                           }
 
-                          // 4. LoadImage with upload button & thumbnail preview (works online 'image' & offline 'widget_0')
+                          // 4. LoadImage with upload, clipboard paste & gallery picker + thumbnail preview (works online 'image' & offline 'widget_0')
                           if (isLoadImage && (kl === "image" || kl === "widget_0")) {
                             const previewSrc =
                               uploadedPreviews[`${node.nid}::${key}`] ||
                               (strVal ? `/api/comfy/input-image?name=${encodeURIComponent(strVal)}` : "");
                             return (
-                              <div key={key} className="md:col-span-2 space-y-2">
+                              <div
+                                key={key}
+                                className="md:col-span-2 space-y-2"
+                                onMouseEnter={() => {
+                                  activeImageTargetRef.current = { nid: node.nid, key };
+                                }}
+                                onPaste={(e) => handlePasteEventForNode(node.nid, key, e)}
+                              >
                                 <span className="text-[11px] text-zinc-400 font-mono">
-                                  {key} ({t("输入图片", "Input Image")})
+                                  {key} ({t("输入图片 · 支持 Ctrl+V 粘贴", "Input Image · Ctrl+V Paste")})
                                 </span>
                                 <div className="flex items-start gap-3">
                                   {previewSrc && (
@@ -1152,10 +1348,14 @@ export const WorkflowCreateModal: React.FC<Props> = ({
                                       />
                                     </div>
                                   )}
-                                  <div className="flex-1 flex items-center gap-2 min-w-0">
+                                  <div className="flex-1 flex flex-wrap items-center gap-2 min-w-0">
                                     <input
                                       type="text"
                                       value={strVal}
+                                      onFocus={() => {
+                                        activeImageTargetRef.current = { nid: node.nid, key };
+                                      }}
+                                      onPaste={(e) => handlePasteEventForNode(node.nid, key, e)}
                                       onChange={(e) => {
                                         setUploadedPreviews((prev) => {
                                           const next = { ...prev };
@@ -1164,7 +1364,7 @@ export const WorkflowCreateModal: React.FC<Props> = ({
                                         });
                                         updateInput(node.nid, key, e.target.value);
                                       }}
-                                      className="flex-1 h-8 px-2.5 rounded-lg bg-[#0d1018] border border-zinc-700 text-xs font-mono text-zinc-100"
+                                      className="flex-1 min-w-[160px] h-8 px-2.5 rounded-lg bg-[#0d1018] border border-zinc-700 text-xs font-mono text-zinc-100"
                                     />
                                     <label className="h-8 px-3 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-200 text-xs flex items-center gap-1.5 cursor-pointer shrink-0">
                                       <ImagePlus className="w-3.5 h-3.5" />
@@ -1180,6 +1380,15 @@ export const WorkflowCreateModal: React.FC<Props> = ({
                                         }}
                                       />
                                     </label>
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePasteImageForNode(node.nid, key)}
+                                      title={t("从系统剪贴板粘贴图片（也可直接按 Ctrl+V）", "Paste image from clipboard (or press Ctrl+V)")}
+                                      className="h-8 px-3 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-200 text-xs flex items-center gap-1.5 shrink-0 transition-colors"
+                                    >
+                                      <ClipboardPaste className="w-3.5 h-3.5" />
+                                      {t("粘贴图片", "Paste")}
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() => setAssetPickerTarget({ nid: node.nid, key })}
