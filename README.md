@@ -1,10 +1,10 @@
 <div align="center">
 
-# ComfyVault `v0.1.87`
+# ComfyVault `v0.1.88`
 
-**The All-in-One Local Studio for ComfyUI: Virtualized Gallery, 3-Engine AI Reverse-Prompter, Multi-Ref Split/Grid Compare, Visual Workflow Launcher & Live VRAM/RAM Guard**
+**The AI-Assisted Local Creative Studio for ComfyUI: 3-Engine Vision Reverse-Prompter & Inline AI Writer · Auto-Trigger LoRA Intelligence · Zoomable Reference & A/B Diff · Visual Workflow Launcher · Live VRAM/RAM Guard**
 
-![Version](https://img.shields.io/badge/version-0.1.87-indigo) ![License](https://img.shields.io/badge/license-MIT-emerald) ![Local-First](https://img.shields.io/badge/100%25-Local--First-sky) ![Bilingual](https://img.shields.io/badge/UI-EN%20%7C%20%E4%B8%AD%E6%96%87-violet)
+![Version](https://img.shields.io/badge/version-0.1.88-indigo) ![License](https://img.shields.io/badge/license-MIT-emerald) ![Local-First](https://img.shields.io/badge/100%25-Local--First-sky) ![Bilingual](https://img.shields.io/badge/UI-EN%20%7C%20%E4%B8%AD%E6%96%87-violet)
 
 [English](README.md) · [简体中文](README_ZH.md)
 
@@ -18,58 +18,57 @@
 
 ## Why ComfyVault?
 
-Running ComfyUI at scale quickly turns `ComfyUI/output/` and `workflows/` into chaos. **ComfyVault** runs quietly alongside ComfyUI at `http://127.0.0.1:8189` and turns your local setup into a fast, zero-cloud creative studio:
+Running ComfyUI at scale turns `output/`, `workflows/`, `loras/`, and prompt iteration into daily friction. **ComfyVault** runs quietly alongside ComfyUI at `http://127.0.0.1:8189` and upgrades your local pipeline into an **AI-assisted, zero-cloud creative studio**:
 
 | Common ComfyUI Pain Point | How ComfyVault Solves It |
 |---|---|
-| **Thousands of images & videos buried in `output/`** | Smooth virtualized gallery with WebP thumbnails, live `watchdog` indexing, PyAV MP4/WebM metadata recovery, faceted search, and Seed Recipe grouping. |
-| **200+ text-only `.json` workflow files** | Visual Workflow Launcher with **custom drag/upload/`Ctrl+V` workflow icons**, pinned workflows, pinned nodes, and remembered prompt box heights. |
-| **Reverse-prompting a reference photo overwrites your LoRA character** | **3-Engine AI Reverse-Prompter** (Gemini Web, ChatGPT Web, **Offline Uncensored Local Qwen3-VL**) with `------` character-lock awareness, camera/pose/lighting fidelity lock, and auto aspect-ratio matching. |
-| **Can't tell how closely an output matched the reference(s)** | **1-Click Reference vs Output Compare**: auto-detects both reverse-prompt references *and* workflow `LoadImage` inputs — **Side-by-Side / Slider** for 1 ref, **N-Grid** for multi-ref! |
-| **Video jobs silently swap to disk & crawl for hours** | **Live VRAM / RAM / Step-Stall Monitor** with highlighted alert banner above the progress bar + 1-click Abort, and an anti-misclick 2-step Stop button. |
+| **Reverse-prompting ruins LoRA faces, flips left/right, drops masks/props, or hallucinates nudity** | **3-Engine AI Vision Reverse-Prompter** (Gemini Web, ChatGPT Web, **100% Offline Uncensored Local Qwen3-VL**) with `------` character lock, camera-angle/viewer-coordinate/props/skin-surface-condition lock, and **4-level automatic exposure guard**. |
+| **I2V video prompts drift into a different person/outfit after 1 second** | **Inline AI Prompt Writer** auto-detects video workflows & attaches your `LoadImage` first frame to lock character, wardrobe, and single-take scene continuity. |
+| **Forgetting what raw idea produced a great AI-converted prompt** | Every generated asset automatically saves its **pre-conversion Original Prompt Idea** in the right inspector sidebar for 1-click copy, tweak, and re-conversion. |
+| **Manually pasting LoRA trigger words & guessing weight limits every run** | **DB-Backed LoRA Archive** with **1-click & batch Civitai SHA256 lookup** for trigger words & min/max bounds, plus **automatic runtime trigger injection right after `------`** (keeping prompt boxes & `.json` files clean). |
+| **Hard to spot subtle differences against references or A/B variants** | **Reference Split / N-Grid Compare** & **A/B Visual/Prompt/LoRA Diff** with full-width adaptive display, **cursor-anchored wheel zoom (up to 1200%)**, left-drag pan, and **Synced / Independent zoom** toggle. |
+| **200+ text-only `.json` workflows & silent VRAM/RAM video stalls** | Visual Workflow Launcher with **custom icons**, **drag-to-reorder pinned workflows/nodes**, **Pick from Gallery** for `LoadImage`, **last-executed memory**, and a **Live VRAM / RAM / Step-Stall Guard**. |
 
 ---
 
-## Highlights & Key Features
+## AI-Assisted Highlights & Key Features
 
-### 1. 3-Engine AI Reverse-Prompter & Inline Prompt Writer
+### 1. 3-Engine AI Vision Reverse-Prompter & Director-Grade Fidelity Lock
 - **Three Engines, Zero Extra API Bills**:
   - **Gemini Web** & **ChatGPT Web**: Reuse your existing web subscription via a persistent local browser profile (auto session reuse with unique per-turn markers so replies never mix).
-  - **Local Qwen3-VL (Offline & Uncensored)**: Calls ComfyUI's local `AILab_QwenVL_Advanced` node completely offline, with automatic VRAM unload after inference.
-- **Vision Reverse-Prompting**: Drag-and-drop, upload, or `Ctrl+V` paste any reference photo. ComfyVault automatically locks **first-sentence camera angle & visual perspective**, **pose anatomy**, **LoRA-resistant expressions**, **cast-shadow placement**, and **automatically matches your workflow's aspect ratio / latent resolution node** to the reference image.
-- **Character-Locked Template (`------`) Support**: Detects `------` dividers in your main prompt, preserves your fixed character trigger block untouched, and writes only scene/pose/wardrobe/lighting paragraphs (omitting reference face, body proportions, watermarks, and aspect-ratio words).
-- **Inline `AI Write` on Every Prompt Box**: Every prompt field in both *Create Workflow* and *Remix* modals includes an **`AI Write`** button that auto-detects your current workflow's **base model** (Krea2, Qwen-Image, MOSS, MiniMax H3, Wan 2.2, LTX-2.3, Flux.2, SDXL, etc.) and **Image vs Video** medium, shows a live step progress bar, and outputs into a dedicated copy/apply box.
+  - **Local Qwen3-VL (100% Offline & Uncensored)**: Calls ComfyUI's local `AILab_QwenVL_Advanced` node completely offline, with automatic VRAM unload after inference.
+- **High-Fidelity Composition, Props & Skin Surface Rules**:
+  - **First-Sentence Camera & Hard-Crop Lock**: Leads directly with camera elevation, pitch, azimuth, and real visible bottom crop boundary; anchors every limb and prop to **viewer-frame left/right coordinates** to prevent mirror flips.
+  - **Mandatory Wardrobe, Facewear & Props Lock**: Explicitly preserves masks, respirators, glasses, headwear, harnesses, jewelry, and handheld/scene props with exact material and placement.
+  - **Skin Surface Condition & Makeup Lock**: Analyzes transient surface finish — **sweat, dewy/oily specular sheen, water droplets, flushed warmth, damp hair wisps, bare-faced vs makeup & glossy/matte lip finish** — without touching your LoRA's fixed facial bone structure.
+  - **4-Level Automatic Exposure Classifier**: Classifies every reference photo as `CLOTHED`, `SWIMWEAR_LINGERIE`, `PARTIAL_EXPOSURE`, or `FULL_NUDE`, strictly matching the reference coverage and auto-injecting negative-prompt guards when clothed/lingerie.
+  - **Character-Locked (`------`) & Auto Aspect-Ratio**: Preserves everything above `------` untouched, strips watermarks/aspect-ratio words, and automatically matches your workflow's aspect-ratio / resolution node to the reference photo.
+  - **Preview-then-Fill Flow**: After *Reverse & Preview*, the primary button switches directly to **Fill into Workflow →** so you can edit the preview and fill immediately without re-running the LLM.
 
-### 2. Reference vs Output Split & Multi-Ref N-Grid Comparison
-- **Automatic Reference Discovery**: Works for **both** AI reverse-prompted generations *and* any workflow using `LoadImage` nodes (Style Transfer, I2I, I2V, ControlNet, IP-Adapter, Qwen-Image-Edit) — including all your existing historical outputs!
-- **Smart Adaptive Layout**:
-  - **1 Reference Image**: Opens in **Side-by-Side Split** with **Overlay Slider** and **100% Zoom Scroll**.
-  - **Multiple Reference Images**: Opens in an **N-Grid** ordered from Reference 1 → Reference K → **Generated Output highlighted in the last tile** (with 1v1 switcher if you want to inspect any single reference closely).
-- Accessible in 1 click from gallery cards (hover-expanding badge), the right inspector drawer (with multi-ref mini thumbnails), and the full-screen Lightbox.
+### 2. Inline `AI Write` with I2V Continuity & Original Idea Archiving
+- **Every Prompt Box Has `AI Write`**: Built into every prompt field in both *Create Workflow* and *Remix* modals — auto-detects the workflow's **base model** (Krea2, Qwen-Image, MOSS, MiniMax H3, Wan 2.2, LTX-2.3, Flux.2, SDXL, etc.) and **Image vs Video** medium.
+- **I2V First-Frame Single-Take Lock**: For video workflows with a `LoadImage` node, `AI Write` automatically attaches the first frame so the generated motion prompt preserves exact identity, clothing, and lighting continuity from frame 1 to the end.
+- **Pre-Conversion Original Prompt Saved on Every Asset**: Whatever rough idea or Chinese/English prompt you typed before AI conversion is automatically bound to the generated image/video and displayed in the right inspector drawer (`Original Prompt Idea`) for instant copy, edit, and re-conversion — while keeping converter modals clean on next open.
 
-### 3. Visual Workflow Launcher, Custom Icons & Full Node Editor
-- **Custom Workflow Icons**: Click the left icon slot on any workflow in *Create* or *Convert* lists to open the icon modal — **drag, upload, or `Ctrl+V` paste** any image to auto-crop into a crisp `160×160` WebP avatar synced across both lists.
-- **Full Editable Node Forms (Online & Offline)**: Scans multiple `.json` workflow directories (UI & API formats, including ComfyUI V3 dynamic combos). Pin favorite workflows and pin frequently edited nodes inside each workflow.
-- **Persistent Prompt Box Heights**: Resize any prompt textarea and ComfyVault remembers your preferred height per workflow and node.
-- **Interactive Power LoRA Editor**: Add, remove, reorder, toggle, and fine-tune LoRAs with `0.01`-precision sliders and auto-detected min/max ranges from `.civitai.info`, `.metadata.json`, `.rgthree-info.json`, and usage history.
-- **Atomic Save Back**: Save edited prompts, LoRAs, and parameters directly back into your `.json` workflow file without closing the modal.
+### 3. Smart LoRA Archive, Civitai Auto-Lookup & Zero-Clutter Auto-Triggers
+- **Full Disk LoRA Scanner (`/loras`)**: Automatically scans **every local LoRA** across all ComfyUI directories (including brand-new unused models), with instant search, status tabs (`All`, `On Disk`, `Unused`, `With Triggers`, `Unconfigured`), folder filter, 6 sort modes (`Most Used`, `Recently Used`, `Newest File`, `Pick Rate`, `Name`, `File Size`), and **double-click full Lightbox preview** on sample thumbnails.
+- **1-Click & Batch Civitai Parameter Sync**: Uses local `.civitai.info`, exact **SHA256 hash**, and keyword search on `civitai.red` (with `civitai.com` fallback) to automatically fetch official `trainedWords` trigger words, recommended min/max weight bounds, and model page links.
+- **Automatic Runtime Trigger Injection (Right After `------`)**: Configure trigger words and weight bounds (including fixed-strength locks like `1 ~ 1`) in either **LoRA Archive** or inline inside **PowerLoraEditor**. Whenever an enabled LoRA runs, ComfyVault automatically injects its triggers right after `------` (preserving fixed character triggers above `------`, skipping duplicates) without cluttering your UI prompt box or `.json` files.
 
-### 4. Live Resource Guard, Anomaly Alerts & Accurate Gen Timing
-- **Real-Time VRAM / RAM / Stall Monitor**: Polls Windows RAM, Commit Charge, GPU VRAM, and per-step sampling speed every 2.5 seconds during execution, displaying live `VRAM % · RAM %` pills on the progress bar.
-- **Highlighted Anomaly Alert Banner**: If RAM hits critical pressure (`≥ 85% / 92%`), VRAM+RAM saturate together, or a sampling step stalls (`≥ 90s / 180s`), a high-visibility **Warning / Critical bar** appears directly above the progress bar explaining the issue with a **1-click Abort Task** button.
-- **Anti-Misclick Stop Control**: The progress bar's Stop button sits on the **left** (far away from top-right *Create*) and requires a **3-second two-step confirmation** so a mouse slip never kills a 15-minute video render.
-- **Exact Generation Time vs Video Length**: Reads exact millisecond `execution_start → execution_success` duration from ComfyUI `/history` (preserved across disk rescans and restarts) and displays **Gen Time** (e.g. `18m 53s`) separately from **Video Length** (`10.12s · 24fps`).
+### 4. Interactive Reference Split / N-Grid & A/B Diff with Zoom & Pan
+- **Reference vs Output Compare**: Auto-discovers both AI reverse-prompt references *and* workflow `LoadImage` inputs — **Side-by-Side / Overlay Slider** for 1 ref, **N-Grid** for multi-ref (generated output highlighted last).
+- **A/B Visual Compare & Diff**: Full-width adaptive image panels with highlighted **Prompt Diff**, **LoRA Weight Diff**, and **Parameter Diff** tables.
+- **Darkroom-Grade Inspection**: Both Reference Compare and A/B Compare support **cursor-anchored mouse wheel zoom (up to 1200%)**, **left-click drag pan**, **double-click 250% / Fit toggle**, and a **Synced vs Independent Zoom** switch.
 
-### 5. Virtualized Video-First Gallery, PyAV Metadata & WebGL2 Darkroom
-- **Video-Friendly Playback**: Video cards feature a centered **Play / Pause** button (clicking anywhere else selects without playing), right-drawer previews never autoplay, **all videos play once without looping**, and global mutual exclusion guarantees at most one video plays at a time (auto-pausing whenever any modal opens).
-- **Zero-Stub Media Integrity**: Built-in **PyAV** fast MP4/WebM metadata extraction & completeness guard + deferred indexing while ComfyUI is actively writing prevents half-written `48 B` video stubs or `512×512` placeholder thumbnails.
-- **WebGL2 Hardware-Accelerated Lightbox**: Smooth darkroom zoom up to 400%, drag pan, and lossless 3D rotate/flip (`Q`/`E`/`H`/`V`) that preserves embedded PNG metadata on auto-save.
-- **Faceted Filtering, Seed Recipes & A/B Diff**: Filter by directory tree, model family, LoRA, checkpoint, workflow hash, ComfyUI version, rating, pick/reject flags, and tags; collapse seed batches; or run split-slider A/B visual + prompt/LoRA/parameter diffs.
+### 5. Visual Workflow Launcher, Gallery Picker & Seamless Studio UX
+- **Pick from Gallery on Every `LoadImage`**: Right next to every *Upload Image* button sits a **From Gallery** button opening an infinite-scroll masonry picker of your newest assets — click any image to import it directly into `ComfyUI/input/` server-side.
+- **Custom Workflow Icons & Drag-to-Reorder**: Click any workflow's icon slot to drag, upload, or `Ctrl+V` paste a custom avatar; **drag-and-drop** to reorder pinned workflows and pinned nodes in both *Create* and *Remix* modals.
+- **Remembers Your Rhythm**: Automatically selects your **last executed workflow** in both *Create* and *Convert* modals, remembers resized prompt box heights per workflow/node, and supports independent SPA routes (`/gallery`, `/loras`, `/snippets`) with browser Back/Forward and middle-click new-tab support.
 
-### 6. Non-Destructive Remix, Bilingual UI & Windows Tray Launcher
-- **One-Click Reroll & Remix**: Tweak prompts, LoRAs, or parameters from any indexed image or video and queue directly to ComfyUI while preserving parent/child lineage and reference links across restarts.
-- **Instant ZH / EN Bilingual UI**, Dark / Light themes, and 4-level global font scaling.
-- **Windows System Tray Launcher (`launcher/ComfyUILauncher.cs`)**: Bilingual tray app to **Open / Start / Restart / Stop** both **ComfyVault (8189)** and **ComfyUI** (auto-detects `--port` in `run_nvidia_gpu.bat`).
+### 6. Live Resource Guard, Video-First Gallery & Windows Tray Launcher
+- **Real-Time VRAM / RAM / Step-Stall Guard**: Polls RAM, Commit Charge, GPU VRAM, and per-step timing every 2.5s; surfaces highlighted warning/danger banners with 1-click Abort, a left-placed 2-step anti-misclick Stop button, and exact millisecond **Gen Time** separated from **Video Length**.
+- **Video-First Gallery & Self-Healing Media**: Built-in **PyAV** MP4/WebM metadata & completeness guard, centered Play/Pause (no autoplay, no loop, global single-video exclusion), self-healing thumbnail retry, WebGL2 hardware-accelerated Lightbox with lossless rotate/flip (`Q`/`E`/`H`/`V`), and a friendly auto-reconnecting status banner during server restarts.
+- **Bilingual UI (EN / 中文) & Windows Tray Launcher**: Instant language switch, Dark/Light themes, 4-level font scaling, and a standalone bilingual tray app (`launcher/ComfyUILauncher.cs`) for managing ComfyUI and ComfyVault.
 
 ---
 
