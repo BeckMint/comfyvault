@@ -190,8 +190,12 @@ html.theme-light .text-emerald-300 {
   color: #065f46 !important;
 }
 html.theme-light .text-amber-100,
+html.theme-light .text-amber-100\/90,
 html.theme-light .text-amber-200,
-html.theme-light .text-amber-300 {
+html.theme-light .text-amber-200\/90,
+html.theme-light .text-amber-200\/80,
+html.theme-light .text-amber-300,
+html.theme-light .text-amber-300\/80 {
   color: #92400e !important;
 }
 html.theme-light .text-rose-100,

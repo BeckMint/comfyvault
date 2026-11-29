@@ -487,7 +487,7 @@ export const AssetDetailDrawer: React.FC<Props> = ({
                     {t("复制", "Copy")}
                   </button>
                 </div>
-                <pre className="p-3 text-xs text-amber-100/90 whitespace-pre-wrap break-words font-sans leading-relaxed max-h-40 overflow-y-auto select-text">
+                <pre className="p-3 text-xs text-zinc-200 whitespace-pre-wrap break-words font-sans leading-relaxed max-h-40 overflow-y-auto select-text">
                   {detail.source_prompt}
                 </pre>
               </div>
