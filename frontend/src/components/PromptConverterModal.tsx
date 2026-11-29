@@ -266,7 +266,12 @@ export const PromptConverterModal: React.FC<Props> = ({
         });
         setFiles(sorted);
         if (sorted.length > 0) {
-          setSelectedWfPath(sorted[0].path);
+          let lastExecPath = "";
+          try {
+            lastExecPath = localStorage.getItem("comfyvault_last_executed_workflow") || "";
+          } catch {}
+          const lastExec = lastExecPath ? sorted.find((f) => f.path === lastExecPath) : undefined;
+          setSelectedWfPath((lastExec || sorted[0]).path);
         }
       })
       .catch((e) => onToast(t(`加载工作流列表失败: ${e.message}`, `Failed to load workflow list: ${e.message}`), "err"));

@@ -375,8 +375,15 @@ export const WorkflowCreateModal: React.FC<Props> = ({
         if (prefill?.workflowPath) {
           selectFile(prefill.workflowPath, prefill);
         } else if (!selectedPath && list.length > 0) {
-          const firstPinned = list.find((f) => pinnedPaths.has(f.path));
-          selectFile((firstPinned || list[0]).path);
+          let lastExecPath = "";
+          try {
+            lastExecPath = localStorage.getItem("comfyvault_last_executed_workflow") || "";
+          } catch {}
+          const lastExec = lastExecPath ? list.find((f) => f.path === lastExecPath) : undefined;
+          const firstPinned =
+            pinnedOrder.map((p) => list.find((f) => f.path === p)).find(Boolean) ||
+            list.find((f) => pinnedPaths.has(f.path));
+          selectFile((lastExec || firstPinned || list[0]).path);
         }
       })
       .catch((e) => onError(t(`扫描工作流目录失败: ${e.message}`, `Failed to scan workflow directory: ${e.message}`)))
@@ -629,6 +636,11 @@ export const WorkflowCreateModal: React.FC<Props> = ({
         reference_image: linkedRefImage || undefined,
         source_prompt: linkedSourcePrompt || undefined,
       });
+      if (selectedPath) {
+        try {
+          localStorage.setItem("comfyvault_last_executed_workflow", selectedPath);
+        } catch {}
+      }
       const trigNote =
         res.injected_triggers && res.injected_triggers.length > 0
           ? t(
