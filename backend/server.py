@@ -678,6 +678,37 @@ class VaultApp:
             except Exception as e2:
                 return web.json_response({"error": str(e2)}, status=400)
 
+    async def handle_comfy_import_asset(self, request: web.Request) -> web.Response:
+        """Import an existing ComfyVault asset image directly into ComfyUI/input for LoadImage nodes."""
+        import mimetypes
+
+        body = await request.json()
+        asset_id = body.get("asset_id")
+        if not asset_id:
+            return web.json_response({"error": "缺少 asset_id"}, status=400)
+        row = await asyncio.to_thread(self.db.get_asset_path_row, int(asset_id))
+        if not row:
+            return web.json_response({"error": "未找到该资产"}, status=404)
+        fp = self.scanner.resolve_asset_path(row["rel_path"]).resolve()
+        if not fp.exists() or not fp.is_file():
+            return web.json_response({"error": "资产文件不存在"}, status=404)
+
+        data = await asyncio.to_thread(fp.read_bytes)
+        ctype = mimetypes.guess_type(fp.name)[0] or "image/png"
+        try:
+            res = await self.bridge.upload_image(fp.name, data, ctype)
+            return web.json_response(res)
+        except Exception:
+            try:
+                safe_name = "".join(c for c in fp.name if c not in '/\\:*?"<>|').strip() or "asset.png"
+                input_dir = (COMFY_ROOT / "input").resolve()
+                input_dir.mkdir(parents=True, exist_ok=True)
+                target = input_dir / safe_name
+                await asyncio.to_thread(target.write_bytes, data)
+                return web.json_response({"name": target.name, "subfolder": "", "type": "input"})
+            except Exception as e2:
+                return web.json_response({"error": str(e2)}, status=400)
+
     async def handle_comfy_input_image(self, request: web.Request) -> web.StreamResponse:
         name = (request.query.get("name") or "").replace("\\", "/").strip("/")
         if not name or ".." in name.split("/"):
@@ -2135,6 +2166,7 @@ class VaultApp:
         app.router.add_post("/api/comfy/interrupt", self.handle_comfy_interrupt)
         app.router.add_post("/api/comfy/control", self.handle_comfy_control)
         app.router.add_post("/api/comfy/upload-image", self.handle_comfy_upload_image)
+        app.router.add_post("/api/comfy/import-asset", self.handle_comfy_import_asset)
         app.router.add_get("/api/comfy/input-image", self.handle_comfy_input_image)
         app.router.add_get("/api/comfy/loras", self.handle_comfy_loras)
         app.router.add_get("/api/settings", self.handle_get_settings)

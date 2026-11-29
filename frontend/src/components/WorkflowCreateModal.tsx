@@ -5,6 +5,7 @@ import {
   Folder,
   GripVertical,
   ImagePlus,
+  Images,
   Pin,
   Play,
   RefreshCw,
@@ -18,7 +19,8 @@ import {
 } from "lucide-react";
 import { api, formatTime } from "../api";
 import { useI18n } from "../i18n";
-import type { ComfyStatus, SnippetItem, WorkflowFileItem } from "../types";
+import type { AssetListItem, ComfyStatus, SnippetItem, WorkflowFileItem } from "../types";
+import { AssetPickerModal } from "./AssetPickerModal";
 import { InlinePromptWriterModal } from "./InlinePromptWriterModal";
 import { PersistentTextarea } from "./PersistentTextarea";
 import { PowerLoraEditor } from "./PowerLoraEditor";
@@ -256,6 +258,7 @@ export const WorkflowCreateModal: React.FC<Props> = ({
   const [showSnippets, setShowSnippets] = useState(false);
   const [focusedField, setFocusedField] = useState<{ nid: string; key: string } | null>(null);
   const [uploadedPreviews, setUploadedPreviews] = useState<Record<string, string>>({});
+  const [assetPickerTarget, setAssetPickerTarget] = useState<{ nid: string; key: string } | null>(null);
   const [linkedRefImage, setLinkedRefImage] = useState<string | null>(initialPrefill?.referenceImageName || null);
   const [linkedSourcePrompt, setLinkedSourcePrompt] = useState<string | null>(initialPrefill?.sourcePrompt || null);
   const [aiWriterTarget, setAiWriterTarget] = useState<{
@@ -517,6 +520,18 @@ export const WorkflowCreateModal: React.FC<Props> = ({
       onSubmitted(t(`已上传参考图至 ComfyUI: ${uploadedName}`, `Uploaded reference image to ComfyUI: ${uploadedName}`));
     } catch (e: any) {
       onError(t(`上传失败: ${e.message}`, `Upload failed: ${e.message}`));
+    }
+  };
+
+  const handlePickAssetForNode = async (nid: string, key: string, asset: AssetListItem) => {
+    try {
+      const res = await api.importAssetToComfyInput(asset.id);
+      const uploadedName = res.subfolder ? `${res.subfolder}/${res.name}` : res.name;
+      updateInput(nid, key, uploadedName);
+      setUploadedPreviews((prev) => ({ ...prev, [`${nid}::${key}`]: asset.thumb_url }));
+      onSubmitted(t(`已从资产库导入图片至 ComfyUI: ${uploadedName}`, `Imported gallery image to ComfyUI: ${uploadedName}`));
+    } catch (e: any) {
+      onError(t(`导入失败: ${e.message}`, `Import failed: ${e.message}`));
     }
   };
 
@@ -1153,6 +1168,14 @@ export const WorkflowCreateModal: React.FC<Props> = ({
                                         }}
                                       />
                                     </label>
+                                    <button
+                                      type="button"
+                                      onClick={() => setAssetPickerTarget({ nid: node.nid, key })}
+                                      className="h-8 px-3 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-indigo-200 text-xs flex items-center gap-1.5 shrink-0 transition-colors"
+                                    >
+                                      <Images className="w-3.5 h-3.5" />
+                                      {t("从资产库选择", "From Gallery")}
+                                    </button>
                                   </div>
                                 </div>
                               </div>
@@ -1323,6 +1346,13 @@ export const WorkflowCreateModal: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      {assetPickerTarget && (
+        <AssetPickerModal
+          onClose={() => setAssetPickerTarget(null)}
+          onSelect={(asset) => handlePickAssetForNode(assetPickerTarget.nid, assetPickerTarget.key, asset)}
+        />
+      )}
 
       {aiWriterTarget && (
         <InlinePromptWriterModal

@@ -213,6 +213,11 @@ export const api = {
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data as { name: string; subfolder?: string; type?: string };
   },
+  importAssetToComfyInput: (asset_id: number) =>
+    req<{ name: string; subfolder?: string; type?: string }>("/api/comfy/import-asset", {
+      method: "POST",
+      body: JSON.stringify({ asset_id }),
+    }),
 
   listComfyLoras: () =>
     req<{
