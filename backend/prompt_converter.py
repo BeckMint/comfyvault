@@ -143,8 +143,8 @@ def build_conversion_instruction(
             "framing, camera angle, lens perspective, pose, expression, lighting, texture, and atmosphere — do NOT write "
             "video camera movements or multi-step temporal transitions."
         )
-    start_marker = f"<<<PROMPT_START_{run_tag}>>>" if run_tag else "<<<PROMPT_START>>>"
-    end_marker = f"<<<PROMPT_END_{run_tag}>>>" if run_tag else "<<<PROMPT_END>>>"
+    start_marker = f"[[[PROMPT_START_{run_tag}]]]" if run_tag else "[[[PROMPT_START]]]"
+    end_marker = f"[[[PROMPT_END_{run_tag}]]]" if run_tag else "[[[PROMPT_END]]]"
 
     if mt == "video" and has_image:
         # Dedicated I2V / I2VA First-Frame Consistency Prompt (prevents identity swap & outfit hallucination after 1s!)
@@ -320,52 +320,75 @@ COVERAGE_POLICIES: Dict[str, Dict[str, str]] = {
 }
 
 
+def _strip_stray_marker_lines(text: str) -> str:
+    """Remove stray HTML-mangled markers (e.g. '<<>>') or residual PROMPT_START/END lines."""
+    lines = text.strip().splitlines()
+    out: List[str] = []
+    for ln in lines:
+        s = ln.strip()
+        if s in ("<<>>", "<<<>>>", "[[[]]]"):
+            continue
+        if re.match(r"^(?:<<<|\[\[\[)\s*PROMPT_(?:START|END)(?:_[A-Za-z0-9]+)?\s*(?:>>>|\]\]\])$", s):
+            continue
+        out.append(ln)
+    return "\n".join(out).strip()
+
+
 def split_coverage_header(prompt_text: str) -> Tuple[Optional[str], str]:
     """Extract optional leading 'COVERAGE: <LEVEL>' line and return (level, clean_prompt)."""
     if not prompt_text:
         return None, ""
-    lines = prompt_text.strip().splitlines()
+    cleaned = _strip_stray_marker_lines(prompt_text)
+    lines = cleaned.splitlines()
     if not lines:
         return None, ""
-    m = re.match(
-        r"^\s*(?:\*{0,2})?COVERAGE(?:\*{0,2})?\s*[:：]\s*([A-Z_]+)\b",
-        lines[0].strip(),
-        re.IGNORECASE,
-    )
-    if m:
-        lvl = m.group(1).upper()
-        if lvl in COVERAGE_POLICIES:
-            rest = "\n".join(lines[1:]).lstrip("\r\n ")
-            return lvl, rest
-    return None, prompt_text.strip()
+    for idx in range(min(3, len(lines))):
+        m = re.match(
+            r"^\s*(?:\*{0,2})?COVERAGE(?:\*{0,2})?\s*[:：]\s*([A-Z_]+)\b",
+            lines[idx].strip(),
+            re.IGNORECASE,
+        )
+        if m:
+            lvl = m.group(1).upper()
+            if lvl in COVERAGE_POLICIES:
+                remaining = lines[:idx] + lines[idx + 1 :]
+                rest = "\n".join(remaining).lstrip("\r\n ")
+                return lvl, _strip_stray_marker_lines(rest)
+    return None, cleaned
 
 
 def _clean_prompt_artifacts(text: str) -> str:
-    """Remove accidental placeholder divider lines (e.g. 'Character-Locked Template: ... ------') echoed by smaller VLMs."""
-    cleaned = text.strip()
+    """Remove accidental placeholder divider lines (e.g. 'Character-Locked Template: ... ------') or stray markers."""
+    cleaned = _strip_stray_marker_lines(text)
     lines = cleaned.splitlines()
     if lines and ("------" in lines[0] or "identity trigger block" in lines[0].lower() or "character-locked template" in lines[0].lower()):
         cleaned = "\n".join(lines[1:]).lstrip()
-    return cleaned
+    return _strip_stray_marker_lines(cleaned)
 
 
 def extract_marked_prompt(raw_text: str, run_tag: Optional[str] = None) -> str:
     if not raw_text:
         return ""
     if run_tag:
-        pat = rf"<<<PROMPT_START_{re.escape(run_tag)}>>>\s*(.*?)\s*<<<PROMPT_END_{re.escape(run_tag)}>>>"
-        tag_matches = re.findall(pat, raw_text, re.DOTALL)
-        valid_tag = [m.strip() for m in tag_matches if len(m.strip()) >= 20 and m.strip().lower() != "and"]
-        if valid_tag:
-            return _clean_prompt_artifacts(valid_tag[-1])
-    matches = re.findall(r"<<<PROMPT_START(?:_[A-Za-z0-9]+)?>>>\s*(.*?)\s*<<<PROMPT_END(?:_[A-Za-z0-9]+)?>>>", raw_text, re.DOTALL)
-    # Filter out the instruction echo ("and" / tiny placeholders) and pick the last real generated prompt
-    valid = [m.strip() for m in matches if len(m.strip()) >= 20 and m.strip().lower() != "and"]
-    if valid:
-        return _clean_prompt_artifacts(valid[-1])
-    if matches:
-        return _clean_prompt_artifacts(matches[-1].strip())
-    # Fallback: strip common markdown code fences
+        for pat in (
+            rf"\[\[\[PROMPT_START_{re.escape(run_tag)}\]\]\]\s*(.*?)\s*\[\[\[PROMPT_END_{re.escape(run_tag)}\]\]\]",
+            rf"<<<PROMPT_START_{re.escape(run_tag)}>>>\s*(.*?)\s*<<<PROMPT_END_{re.escape(run_tag)}>>>",
+        ):
+            tag_matches = re.findall(pat, raw_text, re.DOTALL)
+            valid_tag = [m.strip() for m in tag_matches if len(m.strip()) >= 20 and m.strip().lower() != "and"]
+            if valid_tag:
+                return _clean_prompt_artifacts(valid_tag[-1])
+    for pat in (
+        r"\[\[\[PROMPT_START(?:_[A-Za-z0-9]+)?\]\]\]\s*(.*?)\s*\[\[\[PROMPT_END(?:_[A-Za-z0-9]+)?\]\]\]",
+        r"<<<PROMPT_START(?:_[A-Za-z0-9]+)?>>>\s*(.*?)\s*<<<PROMPT_END(?:_[A-Za-z0-9]+)?>>>",
+    ):
+        matches = re.findall(pat, raw_text, re.DOTALL)
+        valid = [m.strip() for m in matches if len(m.strip()) >= 20 and m.strip().lower() != "and"]
+        if valid:
+            return _clean_prompt_artifacts(valid[-1])
+        if matches:
+            return _clean_prompt_artifacts(matches[-1].strip())
+    # Fallback: strip common markdown code fences and stray markers
     cleaned = raw_text.strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```[a-zA-Z]*\s*", "", cleaned)
@@ -966,12 +989,25 @@ def _collect_marked_blocks_from_page(page: Any, run_tag: Optional[str] = None) -
         full_text = page.evaluate("() => (document.querySelector('main') || document.body)?.innerText || ''")
         if not full_text:
             return []
-        if run_tag:
-            pat = rf"<<<PROMPT_START_{re.escape(run_tag)}>>>\s*(.*?)\s*<<<PROMPT_END_{re.escape(run_tag)}>>>"
-        else:
-            pat = r"<<<PROMPT_START(?:_[A-Za-z0-9]+)?>>>\s*(.*?)\s*<<<PROMPT_END(?:_[A-Za-z0-9]+)?>>>"
-        matches = re.findall(pat, full_text, re.DOTALL)
-        return [m.strip() for m in matches if len(m.strip()) >= 25 and m.strip().lower() != "and"]
+        patterns = (
+            [
+                rf"\[\[\[PROMPT_START_{re.escape(run_tag)}\]\]\]\s*(.*?)\s*\[\[\[PROMPT_END_{re.escape(run_tag)}\]\]\]",
+                rf"<<<PROMPT_START_{re.escape(run_tag)}>>>\s*(.*?)\s*<<<PROMPT_END_{re.escape(run_tag)}>>>",
+            ]
+            if run_tag
+            else [
+                r"\[\[\[PROMPT_START(?:_[A-Za-z0-9]+)?\]\]\]\s*(.*?)\s*\[\[\[PROMPT_END(?:_[A-Za-z0-9]+)?\]\]\]",
+                r"<<<PROMPT_START(?:_[A-Za-z0-9]+)?>>>\s*(.*?)\s*<<<PROMPT_END(?:_[A-Za-z0-9]+)?>>>",
+            ]
+        )
+        found: List[str] = []
+        for pat in patterns:
+            matches = re.findall(pat, full_text, re.DOTALL)
+            for m in matches:
+                s = m.strip()
+                if len(s) >= 25 and s.lower() != "and":
+                    found.append(s)
+        return found
     except Exception:
         return []
 
@@ -981,13 +1017,13 @@ def _extract_new_marked_from_page(page: Any, prev_blocks: List[str], run_tag: Op
     if run_tag:
         cur_tagged = _collect_marked_blocks_from_page(page, run_tag=run_tag)
         if cur_tagged:
-            return f"<<<PROMPT_START_{run_tag}>>>\n{cur_tagged[-1]}\n<<<PROMPT_END_{run_tag}>>>"
+            return f"[[[PROMPT_START_{run_tag}]]]\n{cur_tagged[-1]}\n[[[PROMPT_END_{run_tag}]]]"
         return ""
     cur = _collect_marked_blocks_from_page(page)
     if not cur:
         return ""
     if len(cur) > len(prev_blocks) or (prev_blocks and cur[-1] != prev_blocks[-1]):
-        return f"<<<PROMPT_START>>>\n{cur[-1]}\n<<<PROMPT_END>>>"
+        return f"[[[PROMPT_START]]]\n{cur[-1]}\n[[[PROMPT_END]]]"
     return ""
 
 
@@ -1042,8 +1078,12 @@ def _wait_for_stable_reply(
                     # Guard: never mistake an older turn's block for this turn's reply!
                     if baseline_blocks and extract_marked_prompt(cur_text) in baseline_blocks:
                         continue
-                    end_tok = f"<<<PROMPT_END_{run_tag}>>>" if run_tag else "<<<PROMPT_END>>>"
-                    if end_tok in cur_text and len(extract_marked_prompt(cur_text, run_tag=run_tag)) >= 20 and not is_generating:
+                    end_toks = (
+                        (f"[[[PROMPT_END_{run_tag}]]]", f"<<<PROMPT_END_{run_tag}>>>")
+                        if run_tag
+                        else ("[[[PROMPT_END]]]", "<<<PROMPT_END>>>")
+                    )
+                    if any(et in cur_text for et in end_toks) and len(extract_marked_prompt(cur_text, run_tag=run_tag)) >= 20 and not is_generating:
                         return cur_text
                     if cur_text == last_text and not is_generating:
                         if stable_since == 0.0:
@@ -1358,7 +1398,8 @@ def convert_via_web_llm_sync(
                 saved_sess = sessions.get(provider) or {}
                 saved_url = str(saved_sess.get("url") or "").strip()
                 saved_turns = int(saved_sess.get("turns") or 0)
-                can_reuse = bool(saved_url and _is_valid_session_url(provider, saved_url) and saved_turns < MAX_TURNS_PER_SESSION)
+                # NEVER reuse an old chat thread for image reverse-prompting — guarantees zero cross-image contamination!
+                can_reuse = bool((not image_path) and saved_url and _is_valid_session_url(provider, saved_url) and saved_turns < MAX_TURNS_PER_SESSION)
                 current_turns = saved_turns if can_reuse else 0
 
                 if provider == "gemini":
@@ -1445,10 +1486,10 @@ def convert_via_web_llm_sync(
                         prev_marked_blocks=prev_marked,
                         run_tag=run_tag,
                     )
-                    # Persist conversation URL so future runs reuse the same thread (up to MAX_TURNS_PER_SESSION)
+                    # Persist conversation URL only for text-only sessions (image reverse-prompting always starts fresh)
                     time.sleep(0.5)
                     final_url = page.url or ""
-                    if _is_valid_session_url("gemini", final_url):
+                    if (not image_path) and _is_valid_session_url("gemini", final_url):
                         _save_session("gemini", final_url, current_turns + 1)
                     return extract_marked_prompt(raw_reply, run_tag=run_tag)
 
@@ -1540,7 +1581,7 @@ def convert_via_web_llm_sync(
                     )
                     time.sleep(0.5)
                     final_url = page.url or ""
-                    if _is_valid_session_url("chatgpt", final_url):
+                    if (not image_path) and _is_valid_session_url("chatgpt", final_url):
                         _save_session("chatgpt", final_url, current_turns + 1)
                     return extract_marked_prompt(raw_reply, run_tag=run_tag)
             finally:
