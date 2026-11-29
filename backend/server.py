@@ -1304,6 +1304,7 @@ class VaultApp:
             build_conversion_instruction,
             convert_via_local_qwenvl_sync,
             convert_via_web_llm_sync,
+            detect_invalid_llm_output,
             split_coverage_header,
         )
 
@@ -1431,6 +1432,17 @@ class VaultApp:
                 return web.json_response({"error": "未返回有效内容，请重试或检查模型状态"}, status=500)
 
             coverage_level, clean_converted = split_coverage_header(converted_part)
+            invalid_reason = detect_invalid_llm_output(clean_converted)
+            if invalid_reason:
+                snippet = clean_converted.strip()[:300]
+                return web.json_response(
+                    {
+                        "error": f"{invalid_reason}\n模型返回：{snippet}" if snippet else invalid_reason,
+                        "invalid_output": True,
+                        "raw_reply": snippet,
+                    },
+                    status=422,
+                )
             cov_policy = COVERAGE_POLICIES.get(coverage_level or "") or {}
             negative_guard = cov_policy.get("negative_guard") or ""
 

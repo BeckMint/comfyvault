@@ -170,6 +170,11 @@ export const PromptConverterModal: React.FC<Props> = ({
   const [converting, setConverting] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [retryDialog, setRetryDialog] = useState<{
+    message: string;
+    autoOpen: boolean;
+    failedProvider: "gemini" | "chatgpt" | "local_qwenvl";
+  } | null>(null);
   const [lastAutoOpen, setLastAutoOpen] = useState<boolean>(true);
   const [liveStatus, setLiveStatus] = useState<{
     busy: boolean;
@@ -363,7 +368,11 @@ export const PromptConverterModal: React.FC<Props> = ({
     }
   };
 
-  const handleConvert = async (autoOpenWorkflow: boolean, overrideShowWindow?: boolean) => {
+  const handleConvert = async (
+    autoOpenWorkflow: boolean,
+    overrideShowWindow?: boolean,
+    overrideProvider?: "gemini" | "chatgpt" | "local_qwenvl"
+  ) => {
     if (!sourceText.trim() && !referenceImage) {
       onToast(
         t("请先输入提示词/一句话想法，或上传一张参考图进行反推", "Please enter a prompt/idea or upload a reference image first"),
@@ -375,14 +384,19 @@ export const PromptConverterModal: React.FC<Props> = ({
       onToast(t("请先选择一个目标工作流", "Please select a target workflow first"), "err");
       return;
     }
+    const activeProvider = overrideProvider || provider;
+    if (overrideProvider && overrideProvider !== provider) {
+      setProvider(overrideProvider);
+    }
     setLastAutoOpen(autoOpenWorkflow);
     setErrorMsg(null);
+    setRetryDialog(null);
     setConverting(true);
     const effectiveShowWindow = overrideShowWindow !== undefined ? overrideShowWindow : showWindow;
     try {
       const res = await api.convertPromptWithWebLLM({
         source_text: sourceText.trim(),
-        provider,
+        provider: activeProvider,
         workflow_path: selectedWfPath,
         target_node_id: activeNode?.node_id,
         target_input_key: activeNode?.input_key,
@@ -396,8 +410,8 @@ export const PromptConverterModal: React.FC<Props> = ({
       if (autoOpenWorkflow) {
         onToast(
           t(
-            `已通过 ${provider.toUpperCase()} 完成${referenceImage ? "看图反推" : "转换"}并填入工作流！`,
-            `${referenceImage ? "Reverse-prompted" : "Converted"} with ${provider.toUpperCase()} and filled into workflow!`
+            `已通过 ${activeProvider.toUpperCase()} 完成${referenceImage ? "看图反推" : "转换"}并填入工作流！`,
+            `${referenceImage ? "Reverse-prompted" : "Converted"} with ${activeProvider.toUpperCase()} and filled into workflow!`
           )
         );
         onApplyToWorkflow({
@@ -416,15 +430,19 @@ export const PromptConverterModal: React.FC<Props> = ({
       } else {
         onToast(
           t(
-            `已通过 ${provider.toUpperCase()} 完成${referenceImage ? "看图反推" : "提示词转换"}`,
-            `${referenceImage ? "Image reverse-prompted" : "Prompt converted"} with ${provider.toUpperCase()}`
+            `已通过 ${activeProvider.toUpperCase()} 完成${referenceImage ? "看图反推" : "提示词转换"}`,
+            `${referenceImage ? "Image reverse-prompted" : "Prompt converted"} with ${activeProvider.toUpperCase()}`
           )
         );
       }
     } catch (e: any) {
       const msg = e.message || t("未知错误", "Unknown error");
       setErrorMsg(msg);
-      onToast(t(`转换失败: ${msg}`, `Conversion failed: ${msg}`), "err");
+      setRetryDialog({
+        message: msg,
+        autoOpen: autoOpenWorkflow,
+        failedProvider: activeProvider,
+      });
     } finally {
       setConverting(false);
       pollStatus();
@@ -1190,6 +1208,73 @@ export const PromptConverterModal: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      {retryDialog && (
+        <div className="fixed inset-0 z-[70] bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-[#121622] border border-rose-500/45 shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between gap-2 bg-rose-950/40">
+              <div className="flex items-center gap-2 text-rose-200 font-semibold text-sm">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                {t("反推/转换未返回有效提示词（已拦截，未填入工作流）", "Invalid AI Output Blocked (Not Filled into Workflow)")}
+              </div>
+              <button
+                type="button"
+                onClick={() => setRetryDialog(null)}
+                className="p-1 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="p-3 rounded-xl bg-[#0d111b] border border-rose-500/30 text-xs text-zinc-200 whitespace-pre-wrap break-words leading-relaxed max-h-44 overflow-y-auto">
+                {retryDialog.message}
+              </div>
+              <div className="space-y-2">
+                <div className="text-[11px] text-zinc-400">
+                  {t("你可以重试当前引擎，或直接切换其他模型重新反推：", "Retry the current engine, or switch directly to another model:")}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleConvert(retryDialog.autoOpen, undefined, retryDialog.failedProvider)}
+                    className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    {t(
+                      `重试 ${retryDialog.failedProvider === "local_qwenvl" ? "本地 Qwen3-VL" : retryDialog.failedProvider.toUpperCase()}`,
+                      `Retry ${retryDialog.failedProvider === "local_qwenvl" ? "Local Qwen3-VL" : retryDialog.failedProvider.toUpperCase()}`
+                    )}
+                  </button>
+                  {(["gemini", "chatgpt", "local_qwenvl"] as const)
+                    .filter((p) => p !== retryDialog.failedProvider)
+                    .map((alt) => (
+                      <button
+                        key={alt}
+                        type="button"
+                        onClick={() => handleConvert(retryDialog.autoOpen, undefined, alt)}
+                        className="px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs text-zinc-100 flex items-center gap-1.5 transition-colors"
+                      >
+                        <Wand2 className="w-3.5 h-3.5 text-amber-400" />
+                        {alt === "local_qwenvl"
+                          ? t("换用 本地 Qwen3-VL", "Switch to Local Qwen3-VL")
+                          : t(`换用 ${alt.toUpperCase()}`, `Switch to ${alt.toUpperCase()}`)}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-zinc-800 bg-[#0e111a] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setRetryDialog(null)}
+                className="px-4 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200"
+              >
+                {t("取消，返回修改", "Cancel")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {iconModalTarget && (
         <WorkflowIconModal

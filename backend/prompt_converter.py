@@ -366,6 +366,76 @@ def _clean_prompt_artifacts(text: str) -> str:
     return _strip_stray_marker_lines(cleaned)
 
 
+_LLM_HARD_ERROR_PATTERNS = (
+    "i seem to be encountering an error",
+    "can i try something else for you",
+    "something went wrong",
+    "an error occurred",
+    "unable to process your request",
+    "temporarily unavailable",
+    "couldn't generate",
+    "could not generate",
+    "failed to generate",
+    "please try again later",
+    "there was an error generating",
+    "出现了错误",
+    "遇到了一些问题",
+    "暂时无法处理",
+    "出了点问题",
+    "发生错误",
+    "请求失败",
+)
+
+_LLM_REFUSAL_PATTERNS = (
+    "i cannot ",
+    "i can't ",
+    "i'm unable to",
+    "i am unable to",
+    "sorry, i can't",
+    "i'm sorry, but i",
+    "i am sorry, but i",
+    "as an ai",
+    "safety guidelines",
+    "content policy",
+    "violates my",
+    "violates our",
+    "cannot fulfill this request",
+    "unable to assist with",
+    "cannot assist with",
+    "cannot help with",
+    "cannot describe this image",
+    "cannot process this image",
+    "can't help with that",
+    "cannot generate a prompt for",
+    "我无法",
+    "抱歉，我无法",
+    "抱歉,我无法",
+    "很抱歉，我不能",
+    "不能满足该请求",
+    "安全政策",
+    "无法处理该图片",
+    "无法协助",
+)
+
+
+def detect_invalid_llm_output(text: str) -> Optional[str]:
+    """Return an error reason if the LLM output is clearly an error, refusal, or empty noise rather than a usable prompt."""
+    s = (text or "").strip()
+    if not s:
+        return "模型未返回任何有效提示词内容"
+    if len(s) < 28:
+        return f"模型返回内容过短（仅 {len(s)} 字符），疑似出错或被拦截"
+    low = s.lower()
+    for pat in _LLM_HARD_ERROR_PATTERNS:
+        if pat in low:
+            return "模型返回了系统错误提示，未生成有效提示词"
+    if len(s) < 420:
+        for pat in _LLM_REFUSAL_PATTERNS:
+            if pat in low:
+                return "模型触发安全限制或拒绝了本次请求，未生成有效提示词"
+    return None
+
+
 def extract_marked_prompt(raw_text: str, run_tag: Optional[str] = None) -> str:
     if not raw_text:
         return ""
