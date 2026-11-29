@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 
 # Application version (increment patch +0.0.1 per iteration)
-VAULT_VERSION = "0.1.90"
+VAULT_VERSION = "0.1.91"
 
 # Base paths
 VAULT_ROOT = Path(__file__).resolve().parent.parent
