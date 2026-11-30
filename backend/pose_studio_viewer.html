@@ -109,7 +109,7 @@ function loadSkinTex(skinType) {
       `/api/pose-studio/vnccs-web/pose_studio/textures/${fname}`,
       (tex) => {
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.flipY = false;
+        tex.flipY = true;
         cachedTextures[fname] = tex;
         resolve(tex);
       },
