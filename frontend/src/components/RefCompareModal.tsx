@@ -309,13 +309,31 @@ export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix 
               <Columns2 className="w-4 h-4 text-indigo-400 shrink-0" />
             )}
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-zinc-100 truncate">
-                {isMulti
-                  ? t(
-                      `多参考图 vs 生成成品 · ${totalGridTiles} 宫格对比（${refList.length} 张参考图 + 1 张成品）`,
-                      `Multi-Reference vs Output · ${totalGridTiles}-Tile Grid (${refList.length} refs + output)`
-                    )
-                  : t("参考原图 vs 生成成品 分屏对比", "Reference vs Generated Split Comparison")}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="text-xs font-semibold text-zinc-100 truncate">
+                  {isMulti
+                    ? t(
+                        `多参考图 vs 生成成品 · ${totalGridTiles} 宫格对比（${refList.length} 张参考图 + 1 张成品）`,
+                        `Multi-Reference vs Output · ${totalGridTiles}-Tile Grid (${refList.length} refs + output)`
+                      )
+                    : t("参考原图 vs 生成成品 分屏对比", "Reference vs Generated Split Comparison")}
+                </div>
+                {detail.openpose_info?.used ? (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-fuchsia-500/20 border border-fuchsia-400/50 text-fuchsia-200 text-[10px] font-semibold shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-400" />
+                    {t("已启用 OpenPose 骨架控姿", "OpenPose Control")}
+                    {detail.openpose_info.strength != null && (
+                      <span className="font-mono text-fuchsia-300">
+                        · {detail.openpose_info.strength.toFixed(2)}
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-zinc-800/80 border border-zinc-700/80 text-zinc-400 text-[10px] shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" />
+                    {t("未启用骨架控姿", "No OpenPose Control")}
+                  </span>
+                )}
               </div>
               <div className="text-[11px] text-zinc-400 truncate">
                 {detail.filename}
@@ -455,8 +473,16 @@ export const RefCompareModal: React.FC<Props> = ({ detail, onClose, onOpenRemix 
                 >
                   <div className="px-3 py-1.5 bg-[#121725] border-b border-zinc-800/80 flex items-center justify-between gap-2 text-[11px] shrink-0">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 font-semibold shrink-0">
-                        {t(`参考图 ${idx + 1}`, `Ref ${idx + 1}`)}
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold shrink-0 border ${
+                          refItem.source === "openpose"
+                            ? "bg-fuchsia-500/20 border-fuchsia-400/50 text-fuchsia-200"
+                            : "bg-amber-500/15 border-amber-500/40 text-amber-200"
+                        }`}
+                      >
+                        {refItem.source === "openpose"
+                          ? t("OpenPose 骨架", "OpenPose")
+                          : t(`参考图 ${idx + 1}`, `Ref ${idx + 1}`)}
                       </span>
                       <span className="text-zinc-300 truncate" title={refItem.label || refItem.filename}>
                         {refItem.label || refItem.filename}

@@ -11,6 +11,14 @@ export interface LoraShort {
   enabled: boolean;
 }
 
+export interface OpenPoseInfo {
+  used: boolean;
+  strength?: number | null;
+  control_model?: string | null;
+  skeleton_filename?: string | null;
+  skeleton_url?: string | null;
+}
+
 export interface ReferenceImageEntry {
   url: string;
   label: string;
@@ -53,6 +61,7 @@ export interface AssetListItem {
   reference_image?: string | null;
   reference_image_url?: string | null;
   reference_images?: ReferenceImageEntry[];
+  openpose_info?: OpenPoseInfo | null;
   tags: TagItem[];
 }
 

@@ -291,6 +291,51 @@ export const AssetDetailDrawer: React.FC<Props> = ({
             )}
           </div>
 
+          {/* OpenPose Skeleton Pose-Control Status Badge under Preview */}
+          {detail.media_type === "image" && (detail.openpose_info?.used || detail.reference_image_url || detail.has_raw_prompt) && (
+            <div className="flex items-center justify-between gap-2 -mt-2 px-1">
+              {detail.openpose_info?.used ? (
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-fuchsia-500/15 border border-fuchsia-500/45 text-fuchsia-200 text-[11px] font-semibold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-400" />
+                    {t("已启用 OpenPose 骨架控姿", "OpenPose Pose Control")}
+                    {detail.openpose_info.strength != null && (
+                      <span className="font-mono text-fuchsia-300">
+                        · {detail.openpose_info.strength.toFixed(2)}
+                      </span>
+                    )}
+                  </span>
+                  {detail.openpose_info.skeleton_url && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if ((detail.reference_images?.length || 0) > 0 || detail.reference_image_url) {
+                          setShowRefCompare(true);
+                        } else {
+                          window.open(detail.openpose_info?.skeleton_url || "", "_blank", "noopener,noreferrer");
+                        }
+                      }}
+                      title={t("点击查看参考骨架图对比", "View OpenPose skeleton comparison")}
+                      className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-fuchsia-500/35 text-[10px] text-fuchsia-200 transition-colors"
+                    >
+                      <img
+                        src={detail.openpose_info.skeleton_url}
+                        alt="OpenPose"
+                        className="w-5 h-5 rounded-sm object-contain bg-black"
+                      />
+                      <span>{t("查看骨架", "Skeleton")}</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-800/70 border border-zinc-700/70 text-zinc-400 text-[11px]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" />
+                  {t("未启用骨架控姿", "No OpenPose Control")}
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Primary Generation Actions */}
           <div className="grid grid-cols-2 gap-2">
             <div className="flex rounded-lg overflow-hidden border border-indigo-500/40 bg-indigo-600/20">

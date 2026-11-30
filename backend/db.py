@@ -79,11 +79,12 @@ def _extract_reference_images(
                 if not (input_root / norm_name).is_file():
                     continue
                 title = str((node.get("_meta") or {}).get("title") or "").strip()
-                label = title or f"参考图 #{nid}"
-                found.append((str(nid), norm_name, label))
+                is_pose = (str(nid) == "__cv_pose_load") or ("openpose" in title.lower()) or ("骨架" in title)
+                label = "OpenPose 骨架图" if str(nid) == "__cv_pose_load" else (title or f"参考图 #{nid}")
+                found.append((str(nid), norm_name, label, "openpose" if is_pose else "workflow_input"))
 
             found.sort(key=lambda x: _node_id_sort_key(x[0]))
-            for _nid, norm_name, label in found:
+            for _nid, norm_name, label, src_kind in found:
                 url = f"/api/comfy/input-image?name={quote(norm_name, safe='/')}"
                 if url in seen_urls:
                     continue
@@ -92,12 +93,88 @@ def _extract_reference_images(
                     {
                         "url": url,
                         "label": label,
-                        "source": "workflow_input",
+                        "source": src_kind,
                         "filename": norm_name,
                     }
                 )
 
     return refs
+
+
+def _extract_openpose_info(raw_prompt_json: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Detect whether an asset's ComfyUI prompt graph actually executed OpenPose / Pose ControlNet."""
+    if not raw_prompt_json:
+        return None
+    if (
+        "Krea2Control" not in raw_prompt_json
+        and "DWPreprocessor" not in raw_prompt_json
+        and "Openpose" not in raw_prompt_json
+        and "openpose" not in raw_prompt_json
+        and "__cv_pose" not in raw_prompt_json
+    ):
+        return None
+    try:
+        prompt = json.loads(raw_prompt_json)
+    except Exception:
+        return None
+    if not isinstance(prompt, dict):
+        return None
+
+    used = False
+    strength: Optional[float] = None
+    control_model: Optional[str] = None
+    skeleton_filename: Optional[str] = None
+    skeleton_url: Optional[str] = None
+    input_root = COMFY_ROOT / "input"
+
+    for nid, node in prompt.items():
+        if not isinstance(node, dict):
+            continue
+        ct = str(node.get("class_type") or "")
+        ctl = ct.lower()
+        ins = node.get("inputs") or {}
+        if ct == "Krea2ControlLoRALoader":
+            used = True
+            if ins.get("strength") is not None:
+                try:
+                    strength = round(float(ins["strength"]), 2)
+                except Exception:
+                    pass
+            if ins.get("lora_name"):
+                control_model = Path(str(ins["lora_name"]).replace("\\", "/")).name
+        elif ct == "Krea2ControlApply":
+            used = True
+        elif "dwpreprocessor" in ctl or "openpose" in ctl:
+            used = True
+        elif "controlnetapply" in ctl:
+            # Check if strength is available when paired with openpose
+            if ins.get("strength") is not None and strength is None:
+                try:
+                    strength = round(float(ins["strength"]), 2)
+                except Exception:
+                    pass
+        elif "loadimage" in ctl or "load_image" in ctl:
+            title = str((node.get("_meta") or {}).get("title") or "").lower()
+            if str(nid) == "__cv_pose_load" or "openpose" in title or "骨架" in title:
+                raw_img = ins.get("image") or ins.get("image_path")
+                if isinstance(raw_img, str) and raw_img.strip():
+                    img_name = raw_img.strip()
+                    if img_name.endswith(" [input]"):
+                        img_name = img_name[:-8].strip()
+                    norm = img_name.replace("\\", "/").lstrip("/")
+                    if norm and ".." not in norm.split("/") and (input_root / norm).is_file():
+                        skeleton_filename = norm
+                        skeleton_url = f"/api/comfy/input-image?name={quote(norm, safe='/')}"
+
+    if not used:
+        return None
+    return {
+        "used": True,
+        "strength": strength,
+        "control_model": control_model,
+        "skeleton_filename": skeleton_filename,
+        "skeleton_url": skeleton_url,
+    }
 
 
 class VaultDB:
@@ -835,6 +912,7 @@ class VaultDB:
                 except Exception:
                     pass
             ref_images = _extract_reference_images(r["reference_image"], r["raw_prompt_json"])
+            openpose_info = _extract_openpose_info(r["raw_prompt_json"])
             items.append(
                 {
                     "id": r["id"],
@@ -858,6 +936,7 @@ class VaultDB:
                     "recipe_count": r["recipe_count"],
                     "base_model": r["base_model"],
                     "primary_prompt": (r["primary_prompt"] or "")[:220],
+                    "openpose_info": openpose_info,
                     "loras": loras_short,
                     "seed": r["seed"],
                     "steps": r["steps"],
@@ -971,6 +1050,7 @@ class VaultDB:
                 return default
 
         ref_images = _extract_reference_images(r["reference_image"], r["raw_prompt_json"])
+        openpose_info = _extract_openpose_info(r["raw_prompt_json"])
 
         return {
             "id": r["id"],
@@ -990,6 +1070,7 @@ class VaultDB:
             "reference_image": r["reference_image"],
             "reference_image_url": ref_images[0]["url"] if ref_images else None,
             "reference_images": ref_images,
+            "openpose_info": openpose_info,
             "source_prompt": r["source_prompt"],
             "comfy_version": r["comfy_version"],
             "gen_duration_sec": r["gen_duration_sec"],
