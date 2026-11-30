@@ -1587,22 +1587,31 @@ export const WorkflowCreateModal: React.FC<Props> = ({
           onClose={() => setPoseStudioTarget(null)}
           onApply={async (file, poseName, viewpointHint) => {
             await handleUploadImageForNode(poseStudioTarget.nid, poseStudioTarget.key, file);
-            if (viewpointHint && promptJson) {
+            if (promptJson) {
               for (const [nid, nd] of Object.entries(promptJson)) {
                 if (nd?.class_type === "TextEncodeQwenImage21" && typeof nd.inputs?.prompt === "string") {
-                  updateInput(
-                    nid,
-                    "prompt",
-                    `replace the pose of <image 2> with the exact pose and camera angle of <image 1>, ${viewpointHint}. keep the character of <image 2>`
-                  );
+                  // Keep exact VNCCS_QI2_PoseStudioV1.1/V2 trigger sentence "Draw character from image2"
+                  const extras: string[] = [];
+                  if (poseName && !/自定义|custom/i.test(poseName)) {
+                    extras.push(`${poseName} pose`);
+                  }
+                  // Only append non-default viewpoint hints (back/side/low/high); never force "front view"
+                  if (viewpointHint && !/^front view$/i.test(viewpointHint.trim())) {
+                    extras.push(viewpointHint.trim());
+                  }
+                  const nextPrompt =
+                    extras.length > 0
+                      ? `Draw character from image2\n${extras.join(", ")}`
+                      : "Draw character from image2";
+                  updateInput(nid, "prompt", nextPrompt);
                   break;
                 }
               }
             }
             onSubmitted(
               t(
-                `已应用 3D 人偶姿势：${poseName}${viewpointHint ? `（已同步视角：${viewpointHint}）` : ""}`,
-                `Applied 3D pose: ${poseName}${viewpointHint ? ` (${viewpointHint})` : ""}`
+                `已应用 3D 人偶姿势：${poseName}`,
+                `Applied 3D pose: ${poseName}`
               )
             );
           }}

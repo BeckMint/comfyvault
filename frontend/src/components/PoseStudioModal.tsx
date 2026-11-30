@@ -402,7 +402,7 @@ export const PoseStudioModal: React.FC<Props> = ({ onApply, onClose }) => {
             <div className="flex-1 min-h-0 relative bg-[#1c1f26]">
               <iframe
                 ref={iframeRef}
-                src="/api/pose-studio/viewer"
+                src="/api/pose-studio/viewer?v=2"
                 title="VNCCS 3D Pose Studio"
                 className="w-full h-full border-0 block"
               />
