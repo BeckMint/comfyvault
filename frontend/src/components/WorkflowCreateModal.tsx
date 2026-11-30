@@ -1585,9 +1585,26 @@ export const WorkflowCreateModal: React.FC<Props> = ({
       {poseStudioTarget && (
         <PoseStudioModal
           onClose={() => setPoseStudioTarget(null)}
-          onApply={async (file, poseName) => {
+          onApply={async (file, poseName, viewpointHint) => {
             await handleUploadImageForNode(poseStudioTarget.nid, poseStudioTarget.key, file);
-            onSubmitted(t(`已应用 3D 人偶姿势：${poseName}`, `Applied 3D pose: ${poseName}`));
+            if (viewpointHint && promptJson) {
+              for (const [nid, nd] of Object.entries(promptJson)) {
+                if (nd?.class_type === "TextEncodeQwenImage21" && typeof nd.inputs?.prompt === "string") {
+                  updateInput(
+                    nid,
+                    "prompt",
+                    `replace the pose of <image 2> with the exact pose and camera angle of <image 1>, ${viewpointHint}. keep the character of <image 2>`
+                  );
+                  break;
+                }
+              }
+            }
+            onSubmitted(
+              t(
+                `已应用 3D 人偶姿势：${poseName}${viewpointHint ? `（已同步视角：${viewpointHint}）` : ""}`,
+                `Applied 3D pose: ${poseName}${viewpointHint ? ` (${viewpointHint})` : ""}`
+              )
+            );
           }}
         />
       )}

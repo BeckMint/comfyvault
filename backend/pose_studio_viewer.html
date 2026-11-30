@@ -292,6 +292,30 @@ function mirrorPose() {
   window.parent.postMessage({ type: "pose_state", bones: currentPose.bones, modelRotation: currentPose.modelRotation }, "*");
 }
 
+function computeViewpointHint() {
+  const dx = camera.position.x - controls.target.x;
+  const dy = camera.position.y - controls.target.y;
+  const dz = camera.position.z - controls.target.z;
+  const horiz = Math.hypot(dx, dz) || 1e-4;
+  const camAzDeg = Math.atan2(dx, dz) * (180 / Math.PI);
+  const modelYawDeg = (currentPose?.modelRotation?.[1] || 0) + (currentPose?.bones?.pelvis?.[1] || 0);
+  let relAz = ((camAzDeg - modelYawDeg) % 360 + 540) % 360 - 180; // [-180, 180]
+  const absAz = Math.abs(relAz);
+  const elDeg = Math.atan2(dy, horiz) * (180 / Math.PI);
+
+  let azPhrase = "front view";
+  if (absAz >= 135) azPhrase = "back view, viewed from behind";
+  else if (absAz >= 105) azPhrase = relAz > 0 ? "back-right three-quarter view, viewed from behind" : "back-left three-quarter view, viewed from behind";
+  else if (absAz >= 65) azPhrase = relAz > 0 ? "right side profile view" : "left side profile view";
+  else if (absAz >= 25) azPhrase = relAz > 0 ? "front-right three-quarter view" : "front-left three-quarter view";
+
+  let elPhrase = "";
+  if (elDeg <= -14) elPhrase = ", low-angle shot looking upward";
+  else if (elDeg >= 24) elPhrase = ", high-angle shot looking downward";
+
+  return `${azPhrase}${elPhrase}`;
+}
+
 function capturePng(width = 768, height = 1024) {
   const prevGrid = gridHelper.visible;
   const prevBg = scene.background ? scene.background.clone() : null;
@@ -362,7 +386,8 @@ window.addEventListener("message", async (ev) => {
     window.parent.postMessage({ type: "pose_state", bones: currentPose.bones, modelRotation: currentPose.modelRotation }, "*");
   } else if (msg.type === "capture") {
     const dataUrl = capturePng(msg.width || 768, msg.height || 1024);
-    window.parent.postMessage({ type: "captured", requestId: msg.requestId, dataUrl }, "*");
+    const viewpointHint = computeViewpointHint();
+    window.parent.postMessage({ type: "captured", requestId: msg.requestId, dataUrl, viewpointHint }, "*");
   }
 });
 

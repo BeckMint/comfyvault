@@ -23,7 +23,7 @@ interface PoseLibraryItem {
 }
 
 interface Props {
-  onApply: (file: File, poseName: string) => void | Promise<void>;
+  onApply: (file: File, poseName: string, viewpointHint?: string) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -64,7 +64,7 @@ const CAPTURE_SIZES: Array<{ label: string; width: number; height: number }> = [
 export const PoseStudioModal: React.FC<Props> = ({ onApply, onClose }) => {
   const { t } = useI18n();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const captureResolveRef = useRef<((dataUrl: string) => void) | null>(null);
+  const captureResolveRef = useRef<((res: { dataUrl: string; viewpointHint?: string }) => void) | null>(null);
 
   const [poses, setPoses] = useState<PoseLibraryItem[]>([]);
   const [loadingPoses, setLoadingPoses] = useState(true);
@@ -112,7 +112,7 @@ export const PoseStudioModal: React.FC<Props> = ({ onApply, onClose }) => {
           setModelRotation([msg.modelRotation[0], msg.modelRotation[1], msg.modelRotation[2]]);
         }
       } else if (msg.type === "captured" && msg.dataUrl) {
-        captureResolveRef.current?.(msg.dataUrl);
+        captureResolveRef.current?.({ dataUrl: msg.dataUrl, viewpointHint: msg.viewpointHint });
         captureResolveRef.current = null;
       }
     };
@@ -177,14 +177,14 @@ export const PoseStudioModal: React.FC<Props> = ({ onApply, onClose }) => {
     setApplying(true);
     try {
       const sz = CAPTURE_SIZES[captureSizeIdx] || CAPTURE_SIZES[0];
-      const dataUrl = await new Promise<string>((resolve, reject) => {
+      const { dataUrl, viewpointHint } = await new Promise<{ dataUrl: string; viewpointHint?: string }>((resolve, reject) => {
         const timer = window.setTimeout(() => {
           captureResolveRef.current = null;
           reject(new Error("3D 渲染超时"));
         }, 12000);
-        captureResolveRef.current = (url) => {
+        captureResolveRef.current = (res) => {
           window.clearTimeout(timer);
-          resolve(url);
+          resolve(res);
         };
         postToViewer({ type: "capture", requestId: Date.now(), width: sz.width, height: sz.height });
       });
@@ -192,7 +192,7 @@ export const PoseStudioModal: React.FC<Props> = ({ onApply, onClose }) => {
       const blob = await (await fetch(dataUrl)).blob();
       const safeName = (activePose?.name || "custom_pose").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 40);
       const file = new File([blob], `vnccs_pose_${safeName}_${Date.now()}.png`, { type: "image/png" });
-      await onApply(file, activePose?.name || t("自定义 3D 姿势", "Custom 3D Pose"));
+      await onApply(file, activePose?.name || t("自定义 3D 姿势", "Custom 3D Pose"), viewpointHint);
       onClose();
     } catch (e) {
       console.error(e);
