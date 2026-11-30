@@ -160,18 +160,10 @@ export const PromptConverterModal: React.FC<Props> = ({
   const providerLabel = provider === "local_qwenvl" ? "Qwen3-VL" : provider.toUpperCase();
   const [langPref, setLangPref] = useState<"auto" | "en" | "zh">("auto");
   const [showWindow, setShowWindow] = useState(false);
-  const [useOpenpose, setUseOpenpose] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("comfyvault_converter_use_openpose") === "true";
-    } catch {
-      return false;
-    }
-  });
+  const [useOpenpose, setUseOpenpose] = useState<boolean>(false);
   useEffect(() => {
-    try {
-      localStorage.setItem("comfyvault_converter_use_openpose", useOpenpose ? "true" : "false");
-    } catch {}
-  }, [useOpenpose]);
+    setUseOpenpose(Boolean(referenceImage));
+  }, [referenceImage]);
 
   const [profileInitialized, setProfileInitialized] = useState(false);
   const [files, setFiles] = useState<WorkflowFileItem[]>([]);
