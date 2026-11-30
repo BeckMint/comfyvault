@@ -243,8 +243,10 @@ export const api = {
     batch_count: number;
     reference_image?: string;
     source_prompt?: string;
+    openpose_image?: string;
+    openpose_strength?: number;
   }) =>
-    req<{ ok: boolean; prompt_ids: string[]; injected_triggers?: string[] }>("/api/workflows/run", {
+    req<{ ok: boolean; prompt_ids: string[]; injected_triggers?: string[]; openpose_applied?: boolean }>("/api/workflows/run", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
@@ -383,6 +385,7 @@ export const api = {
     comfy_input_image?: string;
     lang_pref?: "auto" | "en" | "zh";
     show_window?: boolean;
+    use_openpose?: boolean;
     image?: File | null;
   }) => {
     type ConvertRes = {
@@ -398,6 +401,8 @@ export const api = {
       target_input_key: string;
       reference_image?: string | null;
       reference_image_url?: string | null;
+      openpose_image?: string | null;
+      openpose_preview_url?: string | null;
       coverage_level?: "CLOTHED" | "SWIMWEAR_LINGERIE" | "PARTIAL_EXPOSURE" | "FULL_NUDE" | null;
       coverage_label_zh?: string | null;
       coverage_label_en?: string | null;
@@ -416,6 +421,7 @@ export const api = {
       if (payload.comfy_input_image) fd.append("comfy_input_image", payload.comfy_input_image);
       if (payload.lang_pref) fd.append("lang_pref", payload.lang_pref);
       fd.append("show_window", payload.show_window ? "true" : "false");
+      fd.append("use_openpose", payload.use_openpose ? "true" : "false");
       fd.append("image", payload.image);
       const res = await safeFetch("/api/prompt-converter/convert", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));

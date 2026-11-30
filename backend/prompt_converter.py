@@ -125,6 +125,7 @@ def build_conversion_instruction(
     concise: bool = False,
     run_tag: Optional[str] = None,
     media_type: str = "",
+    has_skeleton: bool = False,
 ) -> str:
     guide = choose_model_guide(model_family)
     out_lang = choose_output_language(model_family, lang_pref)
@@ -174,11 +175,17 @@ def build_conversion_instruction(
             else "STRICTLY OMIT aspect ratio/resolution words and any watermarks, date stamps, logos, or @handles. Keep face & body neutral for LoRA."
         )
         extra = f"\nUser adjustments to apply: {src}" if src else ""
+        skel_rule = (
+            "0. OPENPOSE SKELETON POSE LOCK (HIGHEST PRIORITY): The attached image includes an OpenPose/DWPose skeleton map extracted from the reference photo (shown on the right side). Cross-check EVERY joint angle, base posture (standing upright vs sitting vs crouching/kneeling vs lying), leg straightness/bend, torso lean, independent head yaw/pitch vs torso (e.g. body angled sideways while head turns back toward the lens), exact arm/hand elevation & screen coordinates, and subject-to-frame scale directly against the skeleton. NEVER describe a standing pose as kneeling/crouching and NEVER mention the skeleton/stick-figure itself in the final prompt!\n"
+            if has_skeleton
+            else ""
+        )
         return (
             f"Write a cohesive 2-3 paragraph ({out_lang}, ~180-250 words) image generation prompt for {model_family or 'Krea 2'} "
             "reverse-engineered strictly from what is ACTUALLY visible in the attached photo (NEVER invent body parts or objects outside the frame).\n"
             f"{excl}\n"
             "COMPOSITION, WARDROBE & PROPS LOCK (HIGHEST PRIORITY — NEVER INVENT OR OMIT):\n"
+            f"{skel_rule}"
             "1. FIRST SENTENCE: unmistakable camera pitch + angle + exact crop matching the REAL visible bottom edge (full-body kneeling/standing with floor visible, thigh-up, waist-up, or chest-up — NEVER contradict yourself!). Only mention Dutch tilt if visibly tilted.\n"
             "2. MANDATORY WARDROBE, FACEWEAR & PROPS LOCK (NEVER OMIT): Explicitly describe EVERY visible garment (upper, lower, outerwear, footwear/boots/stockings), EVERY worn face/head/body accessory (half-face mask, respirator, glasses, blindfold, headwear, choker, cuffs, gloves, harness, jewelry), and EVERY handheld or scene prop (whip, umbrella, phone, bag, mannequin, etc.) with exact color, material, and how she wears or holds it!\n"
             "3. VIEWER-FRAME LEFT/RIGHT (NEVER MIRROR): anchor EVERY arm, hand, leg, head tilt, and prop to SCREEN coordinates ('on the left/right side of the frame') rather than only 'her left/right'. Describe any large blurred foreground limb/object if present.\n"
@@ -237,9 +244,15 @@ def build_conversion_instruction(
             )
 
     if has_image:
+        skel_block = (
+            "0. OPENPOSE SKELETON POSE LOCK (CRITICAL — SECOND ATTACHED IMAGE): An OpenPose/DWPose skeleton extracted directly from the reference photo is attached alongside the photo. Cross-check EVERY base posture (standing upright vs sitting vs crouching/kneeling vs lying), leg straightness/knee bend, torso twist, INDEPENDENT head orientation vs body orientation (e.g., body turned sideways while head turns back to face camera), exact arm/elbow/hand elevation & screen coordinates, and subject-to-frame scale against that skeleton. NEVER turn a standing pose into a kneeling/crouching pose, NEVER flip left/right limbs, and NEVER mention the OpenPose skeleton itself in the final generated prompt!\n"
+            if has_skeleton
+            else ""
+        )
         camera_lock_block = (
             "UNIFIED IMAGE REVERSE-PROMPTING FIDELITY RULES (APPLIES TO ALL ENGINES — HIGHEST PRIORITY):\n"
             "Keep the prompt concise and high-impact (2-3 cohesive paragraphs, ~200-280 words — NEVER write bloated 400+ word essays that dilute early camera-angle tokens). Describe ONLY what is ACTUALLY visible in the reference photo — NEVER invent body parts, clothing, or objects outside the frame:\n"
+            f"{skel_block}"
             "1. FIRST-SENTENCE CAMERA ANGLE, PITCH & HARD CROP LOCK (CRITICAL): The VERY FIRST 10-15 WORDS MUST lead directly with the unmistakable camera elevation, vertical pitch, horizontal viewing angle, Dutch tilt (if any), and EXACT shot crop. NEVER bury camera angle later and NEVER use weak hedged phrasing like 'around 10-15 degrees'. Explicitly lock the exact bottom crop boundary (e.g., if cropped tightly at mid-torso/ribcage, state 'hips and lower body completely out of frame'; if hips/legs ARE visible, ALWAYS describe the bottom garment clearly so the model never hallucinates nudity).\n"
             "2. VIEWER-FRAME LEFT/RIGHT COORDINATE LOCK (PREVENT MIRROR FLIPPING): NEVER rely on anatomical 'her left / her right' alone (diffusion models frequently flip them). ALWAYS anchor every arm, hand, lean, head tilt, gaze direction, and prop explicitly to SCREEN coordinates ('on the left side of the frame', 'on the right side of the frame', 'reaching diagonally across the right foreground toward the upper-left corner', 'extending horizontally off the left edge').\n"
             "3. VISUAL PERSPECTIVE PROOF & FOREGROUND DEPTH: Reinforce the camera angle strictly with perspective cues actually visible in the photo:\n"
@@ -1240,6 +1253,171 @@ def _upload_image_to_comfy(image_path: str, max_side: int = 1024) -> str:
     return f"{sub}/{name}" if sub else name
 
 
+def extract_openpose_via_comfy_sync(
+    image_path: str,
+    out_dir: Path,
+    comfy_url: Optional[str] = None,
+) -> Tuple[str, str, Path]:
+    """Extract an OpenPose/DWPose skeleton image from `image_path` via local ComfyUI DWPreprocessor (< 1s).
+    Returns (saved_ref_filename, comfy_input_filename, saved_path).
+    """
+    base_url = (comfy_url or COMFY_HTTP_URL).rstrip("/")
+    _set_progress(
+        "extracting_pose",
+        1,
+        5,
+        "正在本地提取 OpenPose 骨架图（约 1 秒）...",
+        "Extracting local OpenPose skeleton via ComfyUI...",
+        reset_timer=True,
+    )
+
+    # 1. Upload source reference image to ComfyUI /upload/image
+    p = Path(image_path)
+    raw = p.read_bytes()
+    ext = p.suffix.lower() or ".png"
+    mime, _ = mimetypes.guess_type(str(p))
+    if not mime or not mime.startswith("image/"):
+        mime = "image/png"
+    boundary = f"----ComfyVaultPoseSrc{uuid.uuid4().hex}"
+    src_name = f"cv_posesrc_{uuid.uuid4().hex[:10]}{ext}"
+    body = b"".join([
+        f"--{boundary}\r\n".encode("utf-8"),
+        f'Content-Disposition: form-data; name="image"; filename="{src_name}"\r\n'.encode("utf-8"),
+        f"Content-Type: {mime}\r\n\r\n".encode("utf-8"),
+        raw,
+        b"\r\n",
+        f"--{boundary}\r\n".encode("utf-8"),
+        b'Content-Disposition: form-data; name="overwrite"\r\n\r\ntrue\r\n',
+        f"--{boundary}--\r\n".encode("utf-8"),
+    ])
+    req = urllib.request.Request(
+        f"{base_url}/upload/image",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        up = json.loads(resp.read().decode("utf-8", errors="ignore"))
+    uploaded_name = f"{up['subfolder']}/{up['name']}" if up.get("subfolder") else (up.get("name") or src_name)
+
+    # 2. Submit minimal 3-node DWPreprocessor -> PreviewImage workflow (writes to temp/, never pollutes output/)
+    wf = {
+        "1": {
+            "class_type": "LoadImage",
+            "inputs": {"image": uploaded_name},
+        },
+        "2": {
+            "class_type": "DWPreprocessor",
+            "inputs": {
+                "image": ["1", 0],
+                "detect_hand": "enable",
+                "detect_body": "enable",
+                "detect_face": "enable",
+                "resolution": 1024,
+                "bbox_detector": "yolox_l.onnx",
+                "pose_estimator": "dw-ll_ucoco_384.onnx",
+                "scale_stick_for_xinsr_cn": "disable",
+            },
+        },
+        "3": {
+            "class_type": "PreviewImage",
+            "inputs": {"images": ["2", 0]},
+        },
+    }
+    queued = _http_json(
+        f"{base_url}/prompt",
+        {"prompt": wf, "client_id": f"cv-openpose-{uuid.uuid4().hex[:8]}"},
+        timeout=20,
+    )
+    pid = queued.get("prompt_id")
+    if not pid:
+        raise RuntimeError(f"ComfyUI 未接受 OpenPose 提取任务: {queued}")
+
+    # 3. Poll /history/{pid} until DWPreprocessor completes
+    deadline = time.time() + 45.0
+    img_info = None
+    while time.time() < deadline:
+        try:
+            hist = _http_json(f"{base_url}/history/{pid}", timeout=10)
+            entry = hist.get(pid) if isinstance(hist, dict) else None
+            if entry:
+                status = entry.get("status") or {}
+                if status.get("status_str") == "error":
+                    raise RuntimeError(f"DWPreprocessor 执行失败: {status.get('messages')}")
+                outs = (entry.get("outputs") or {}).get("3") or {}
+                imgs = outs.get("images") or []
+                if imgs:
+                    img_info = imgs[0]
+                    break
+        except RuntimeError:
+            raise
+        except Exception:
+            pass
+        time.sleep(0.35)
+
+    if not img_info:
+        raise TimeoutError("本地 DWPose 骨架提取超时，请确认 ComfyUI 正在运行且未卡住")
+
+    # 4. Download extracted skeleton PNG from ComfyUI /view
+    from urllib.parse import urlencode
+    q = urlencode({
+        "filename": img_info["filename"],
+        "subfolder": img_info.get("subfolder") or "",
+        "type": img_info.get("type") or "temp",
+    })
+    with urllib.request.urlopen(f"{base_url}/view?{q}", timeout=20) as resp:
+        pose_bytes = resp.read()
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    saved_name = f"pose_{uuid.uuid4().hex[:12]}.png"
+    saved_path = out_dir / saved_name
+    saved_path.write_bytes(pose_bytes)
+
+    # 5. Also upload extracted skeleton PNG to ComfyUI input/ so Krea2 ControlNet can use it immediately!
+    b2 = f"----ComfyVaultPoseOut{uuid.uuid4().hex}"
+    body2 = b"".join([
+        f"--{b2}\r\n".encode("utf-8"),
+        f'Content-Disposition: form-data; name="image"; filename="{saved_name}"\r\n'.encode("utf-8"),
+        b"Content-Type: image/png\r\n\r\n",
+        pose_bytes,
+        b"\r\n",
+        f"--{b2}\r\n".encode("utf-8"),
+        b'Content-Disposition: form-data; name="overwrite"\r\n\r\ntrue\r\n',
+        f"--{b2}--\r\n".encode("utf-8"),
+    ])
+    req2 = urllib.request.Request(
+        f"{base_url}/upload/image",
+        data=body2,
+        headers={"Content-Type": f"multipart/form-data; boundary={b2}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req2, timeout=20) as resp2:
+        up2 = json.loads(resp2.read().decode("utf-8", errors="ignore"))
+    comfy_pose_name = f"{up2['subfolder']}/{up2['name']}" if up2.get("subfolder") else (up2.get("name") or saved_name)
+    return saved_name, comfy_pose_name, saved_path
+
+
+def build_side_by_side_pose_composite(ref_image_path: str, pose_image_path: str, out_path: Path) -> str:
+    """Stitch [Reference Photo | OpenPose Skeleton] side by side for single-image VLMs (e.g. local Qwen3-VL)."""
+    from PIL import Image, ImageOps
+
+    with Image.open(ref_image_path) as im1, Image.open(pose_image_path) as im2:
+        im1 = ImageOps.exif_transpose(im1).convert("RGB")
+        im2 = ImageOps.exif_transpose(im2).convert("RGB")
+        target_h = min(768, max(384, im1.height))
+        w1 = max(64, int(round(im1.width * (target_h / im1.height))))
+        w2 = max(64, int(round(im2.width * (target_h / im2.height))))
+        im1 = im1.resize((w1, target_h), Image.Resampling.LANCZOS)
+        im2 = im2.resize((w2, target_h), Image.Resampling.LANCZOS)
+        gap = 8
+        canvas = Image.new("RGB", (w1 + gap + w2, target_h), (24, 24, 30))
+        canvas.paste(im1, (0, 0))
+        canvas.paste(im2, (w1 + gap, 0))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        canvas.save(out_path, format="JPEG", quality=92)
+    return str(out_path)
+
+
 def convert_via_local_qwenvl_sync(
     instruction_text: str,
     image_path: Optional[str] = None,
@@ -1402,6 +1580,7 @@ def convert_via_web_llm_sync(
     show_window: bool = False,
     image_path: Optional[str] = None,
     run_tag: Optional[str] = None,
+    extra_image_path: Optional[str] = None,
 ) -> str:
     """Invoke Gemini or ChatGPT web UI using the persistent local browser profile.
     Optionally attaches a local reference image for visual reverse-prompting.
@@ -1515,10 +1694,13 @@ def convert_via_web_llm_sync(
                             "uploading_image",
                             3,
                             total_steps,
-                            "正在向 Gemini 上传参考图片...",
-                            "Uploading reference image to Gemini...",
+                            "正在向 Gemini 上传参考图与 OpenPose 骨架图..." if extra_image_path else "正在向 Gemini 上传参考图片...",
+                            "Uploading reference & OpenPose skeleton to Gemini..." if extra_image_path else "Uploading reference image to Gemini...",
                         )
                         _attach_image_to_page(page, editor, image_path, "gemini")
+                        if extra_image_path:
+                            time.sleep(0.6)
+                            _attach_image_to_page(page, editor, extra_image_path, "gemini")
                     _set_progress(
                         "sending",
                         4 if image_path else 3,
@@ -1607,10 +1789,13 @@ def convert_via_web_llm_sync(
                             "uploading_image",
                             3,
                             total_steps,
-                            "正在向 ChatGPT 上传参考图片...",
-                            "Uploading reference image to ChatGPT...",
+                            "正在向 ChatGPT 上传参考图与 OpenPose 骨架图..." if extra_image_path else "正在向 ChatGPT 上传参考图片...",
+                            "Uploading reference & OpenPose skeleton to ChatGPT..." if extra_image_path else "Uploading reference image to ChatGPT...",
                         )
                         _attach_image_to_page(page, editor, image_path, "chatgpt")
+                        if extra_image_path:
+                            time.sleep(0.6)
+                            _attach_image_to_page(page, editor, extra_image_path, "chatgpt")
                     _set_progress(
                         "sending",
                         4 if image_path else 3,

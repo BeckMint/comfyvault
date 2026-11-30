@@ -3,7 +3,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, Optional, Set, Tuple
 
 import aiohttp
 from aiohttp import WSMsgType, web
@@ -613,6 +613,89 @@ class VaultApp:
         await asyncio.to_thread(self.db.rename_workflow_template, wf_hash, body.get("name", ""))
         return web.json_response({"ok": True})
 
+    @staticmethod
+    def _inject_krea2_openpose_control(
+        prompt_json: Dict[str, Any],
+        openpose_image: str,
+        strength: float,
+    ) -> Tuple[Dict[str, Any], bool]:
+        """Dynamically splice Krea2 OpenPose ControlNet into any Krea2 workflow at runtime (without modifying saved files)."""
+        if not openpose_image or strength <= 0:
+            return prompt_json, False
+        # Skip if workflow already has Krea2ControlLoRALoader
+        if any(
+            isinstance(n, dict) and str(n.get("class_type") or "") == "Krea2ControlLoRALoader"
+            for n in prompt_json.values()
+        ):
+            return prompt_json, False
+
+        # Find Krea2 UNETLoader, VAELoader, and primary KSampler/KSamplerAdvanced
+        is_krea2 = False
+        vae_nid = None
+        sampler_nid = None
+        for nid, node in prompt_json.items():
+            if not isinstance(node, dict):
+                continue
+            ct = str(node.get("class_type") or "")
+            ins = node.get("inputs") or {}
+            if ct == "UNETLoader" and "krea2" in str(ins.get("unet_name") or "").lower():
+                is_krea2 = True
+            elif ct == "VAELoader" and vae_nid is None:
+                vae_nid = str(nid)
+            elif ct in ("KSampler", "KSamplerAdvanced") and sampler_nid is None:
+                if isinstance(ins.get("model"), list) and isinstance(ins.get("latent_image"), list):
+                    sampler_nid = str(nid)
+
+        if not (is_krea2 and vae_nid and sampler_nid):
+            return prompt_json, False
+
+        import copy
+        out = copy.deepcopy(prompt_json)
+        s_in = out[sampler_nid]["inputs"]
+        orig_model_ref = s_in["model"]
+        orig_latent_ref = s_in["latent_image"]
+
+        out["__cv_pose_load"] = {
+            "class_type": "LoadImage",
+            "_meta": {"title": "ComfyVault OpenPose 骨架图"},
+            "inputs": {"image": openpose_image},
+        }
+        out["__cv_pose_lora"] = {
+            "class_type": "Krea2ControlLoRALoader",
+            "_meta": {"title": "ComfyVault Krea2 OpenPose ControlNet"},
+            "inputs": {
+                "model": orig_model_ref,
+                "lora_name": "Krea2\\krea2_turbo_openpose_controlnet.safetensors",
+                "strength": float(strength),
+            },
+        }
+        out["__cv_pose_enc"] = {
+            "class_type": "Krea2ControlImageEncode",
+            "_meta": {"title": "ComfyVault OpenPose 编码"},
+            "inputs": {
+                "control_image": ["__cv_pose_load", 0],
+                "vae": [vae_nid, 0],
+                "latent": orig_latent_ref,
+                "resize": "match_latent_size",
+                "upscale_method": "lanczos",
+                "crop": "center",
+                "channel_mode": "rgb",
+                "normalize": "none",
+                "invert": False,
+                "batch_mode": "independent_images",
+            },
+        }
+        out["__cv_pose_apply"] = {
+            "class_type": "Krea2ControlApply",
+            "_meta": {"title": "ComfyVault 挂载 OpenPose 控姿"},
+            "inputs": {
+                "model": ["__cv_pose_lora", 0],
+                "control_latent": ["__cv_pose_enc", 0],
+            },
+        }
+        s_in["model"] = ["__cv_pose_apply", 0]
+        return out, True
+
     async def handle_run_workflow(self, request: web.Request) -> web.Response:
         body = await request.json()
         prompt_json = body.get("prompt_json")
@@ -636,7 +719,14 @@ class VaultApp:
             if ref_img:
                 ref_img = Path(ref_img).name
             src_prompt = str(body.get("source_prompt") or "").strip() or None
+            openpose_img = str(body.get("openpose_image") or "").strip() or None
+            openpose_strength = float(body.get("openpose_strength") or 0.0)
             prompt_to_run, injected = await asyncio.to_thread(self._inject_lora_triggers_sync, prompt_json)
+            pose_applied = False
+            if openpose_img and openpose_strength > 0:
+                prompt_to_run, pose_applied = self._inject_krea2_openpose_control(
+                    prompt_to_run, openpose_img, openpose_strength
+                )
             pids = await self.bridge.run_custom_prompt(
                 prompt_to_run,
                 body.get("workflow_json"),
@@ -645,7 +735,14 @@ class VaultApp:
                 reference_image=ref_img,
                 source_prompt=src_prompt,
             )
-            return web.json_response({"ok": True, "prompt_ids": pids, "injected_triggers": injected})
+            return web.json_response(
+                {
+                    "ok": True,
+                    "prompt_ids": pids,
+                    "injected_triggers": injected,
+                    "openpose_applied": pose_applied,
+                }
+            )
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 
@@ -1302,9 +1399,11 @@ class VaultApp:
         from .prompt_converter import (
             COVERAGE_POLICIES,
             build_conversion_instruction,
+            build_side_by_side_pose_composite,
             convert_via_local_qwenvl_sync,
             convert_via_web_llm_sync,
             detect_invalid_llm_output,
+            extract_openpose_via_comfy_sync,
             split_coverage_header,
         )
 
@@ -1348,6 +1447,8 @@ class VaultApp:
         raw_has_divider = body.get("has_divider", None)
         raw_show = body.get("show_window", False)
         show_window = raw_show if isinstance(raw_show, bool) else str(raw_show).strip().lower() in ("1", "true", "yes")
+        raw_openpose = body.get("use_openpose", False)
+        use_openpose = raw_openpose if isinstance(raw_openpose, bool) else str(raw_openpose).strip().lower() in ("1", "true", "yes")
 
         # If caller referenced an existing ComfyUI/input image (e.g. I2V workflow LoadImage first frame), resolve it safely
         if not saved_ref_image_path and comfy_input_image:
@@ -1400,6 +1501,35 @@ class VaultApp:
             except Exception as e:
                 return web.json_response({"error": f"读取工作流失败: {e}"}, status=400)
 
+        # Optional pre-step: extract local OpenPose/DWPose skeleton (< 1s) before calling VLM!
+        pose_saved_name: Optional[str] = None
+        comfy_pose_name: Optional[str] = None
+        pose_saved_path: Optional[Path] = None
+        vlm_primary_image: Optional[str] = str(saved_ref_image_path) if saved_ref_image_path else None
+        vlm_extra_image: Optional[str] = None
+
+        if use_openpose and saved_ref_image_path:
+            try:
+                comfy_url = (self.bridge.state.get("comfy_url") if hasattr(self.bridge, "state") else None) or COMFY_HTTP_URL
+                pose_saved_name, comfy_pose_name, pose_saved_path = await asyncio.to_thread(
+                    extract_openpose_via_comfy_sync,
+                    str(saved_ref_image_path),
+                    DATA_DIR / "ref_images",
+                    comfy_url,
+                )
+                if provider == "local_qwenvl":
+                    comp_path = DATA_DIR / "ref_images" / f"comp_{uuid.uuid4().hex[:10]}.jpg"
+                    vlm_primary_image = await asyncio.to_thread(
+                        build_side_by_side_pose_composite,
+                        str(saved_ref_image_path),
+                        str(pose_saved_path),
+                        comp_path,
+                    )
+                else:
+                    vlm_extra_image = str(pose_saved_path)
+            except Exception as e:
+                return web.json_response({"error": f"OpenPose 骨架提取失败: {e}"}, status=400)
+
         run_tag = uuid.uuid4().hex[:4].upper()
         instruction = build_conversion_instruction(
             source_text=source_text,
@@ -1410,6 +1540,7 @@ class VaultApp:
             concise=(provider == "local_qwenvl"),
             run_tag=run_tag if provider != "local_qwenvl" else None,
             media_type=media_type,
+            has_skeleton=bool(pose_saved_path),
         )
 
         try:
@@ -1417,7 +1548,7 @@ class VaultApp:
                 converted_part = await asyncio.to_thread(
                     convert_via_local_qwenvl_sync,
                     instruction,
-                    str(saved_ref_image_path) if saved_ref_image_path else None,
+                    vlm_primary_image,
                 )
             else:
                 converted_part = await asyncio.to_thread(
@@ -1425,8 +1556,9 @@ class VaultApp:
                     provider,
                     instruction,
                     show_window,
-                    str(saved_ref_image_path) if saved_ref_image_path else None,
+                    vlm_primary_image,
                     run_tag,
+                    vlm_extra_image,
                 )
             if not converted_part:
                 return web.json_response({"error": "未返回有效内容，请重试或检查模型状态"}, status=500)
@@ -1465,6 +1597,8 @@ class VaultApp:
                     "target_input_key": target_input_key,
                     "reference_image": saved_ref_image_name,
                     "reference_image_url": f"/api/ref-images/{saved_ref_image_name}" if saved_ref_image_name else None,
+                    "openpose_image": comfy_pose_name,
+                    "openpose_preview_url": f"/api/ref-images/{pose_saved_name}" if pose_saved_name else None,
                     "coverage_level": coverage_level,
                     "coverage_label_zh": cov_policy.get("label_zh"),
                     "coverage_label_en": cov_policy.get("label_en"),

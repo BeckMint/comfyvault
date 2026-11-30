@@ -34,6 +34,8 @@ export interface WorkflowPrefillPayload {
   imageHeight?: number;
   referenceImageName?: string;
   referenceImageFile?: File | null;
+  openposeImage?: string;
+  openposePreviewUrl?: string;
   coverageLevel?: string | null;
   coverageLabel?: string | null;
   negativeGuard?: string | null;
@@ -158,6 +160,18 @@ export const PromptConverterModal: React.FC<Props> = ({
   const providerLabel = provider === "local_qwenvl" ? "Qwen3-VL" : provider.toUpperCase();
   const [langPref, setLangPref] = useState<"auto" | "en" | "zh">("auto");
   const [showWindow, setShowWindow] = useState(false);
+  const [useOpenpose, setUseOpenpose] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("comfyvault_converter_use_openpose") === "true";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("comfyvault_converter_use_openpose", useOpenpose ? "true" : "false");
+    } catch {}
+  }, [useOpenpose]);
 
   const [profileInitialized, setProfileInitialized] = useState(false);
   const [files, setFiles] = useState<WorkflowFileItem[]>([]);
@@ -207,6 +221,8 @@ export const PromptConverterModal: React.FC<Props> = ({
     model_family: string;
     reference_image?: string | null;
     reference_image_url?: string | null;
+    openpose_image?: string | null;
+    openpose_preview_url?: string | null;
     coverage_level?: string | null;
     coverage_label_zh?: string | null;
     coverage_label_en?: string | null;
@@ -404,6 +420,7 @@ export const PromptConverterModal: React.FC<Props> = ({
         model_family: modelFamily || undefined,
         lang_pref: langPref,
         show_window: effectiveShowWindow,
+        use_openpose: useOpenpose,
         image: referenceImage,
       });
       setResult(res);
@@ -425,6 +442,8 @@ export const PromptConverterModal: React.FC<Props> = ({
           imageHeight: referenceDims?.height,
           referenceImageName: res.reference_image || undefined,
           referenceImageFile: referenceImage || undefined,
+          openposeImage: res.openpose_image || undefined,
+          openposePreviewUrl: res.openpose_preview_url || undefined,
           coverageLevel: res.coverage_level || undefined,
           coverageLabel: t(res.coverage_label_zh || "", res.coverage_label_en || "") || undefined,
           negativeGuard: res.negative_guard || undefined,
@@ -712,17 +731,37 @@ export const PromptConverterModal: React.FC<Props> = ({
                   </div>
                 )}
 
-                {provider !== "local_qwenvl" && (
-                  <label className="ml-auto flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer">
+                <div className="ml-auto flex items-center gap-3">
+                  <label
+                    className={`flex items-center gap-1.5 text-[11px] cursor-pointer select-none ${
+                      useOpenpose ? "text-fuchsia-300 font-medium" : "text-zinc-400"
+                    }`}
+                    title={t(
+                      "勾选后，反推前先由本地 ComfyUI 提取 OpenPose 骨架图（约 1 秒），将参考图与骨架图一并交给大模型反推，并自动带入后续 Krea2 工作流进行骨架控姿",
+                      "When checked, extracts an OpenPose skeleton locally via ComfyUI (~1s) before reverse-prompting, sends both reference & skeleton to the VLM, and attaches it to Krea2 workflows for pose control."
+                    )}
+                  >
                     <input
                       type="checkbox"
-                      checked={showWindow}
-                      onChange={(e) => setShowWindow(e.target.checked)}
-                      className="accent-indigo-500"
+                      checked={useOpenpose}
+                      onChange={(e) => setUseOpenpose(e.target.checked)}
+                      className="accent-fuchsia-500"
                     />
-                    {t("显示浏览器窗口", "Show browser window")}
+                    {t("OpenPose 骨架控姿", "OpenPose Pose Control")}
                   </label>
-                )}
+
+                  {provider !== "local_qwenvl" && (
+                    <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={showWindow}
+                        onChange={(e) => setShowWindow(e.target.checked)}
+                        className="accent-indigo-500"
+                      />
+                      {t("显示浏览器窗口", "Show browser window")}
+                    </label>
+                  )}
+                </div>
               </div>
 
               {/* Divider Detection Status */}
@@ -1057,6 +1096,16 @@ export const PromptConverterModal: React.FC<Props> = ({
                         : t("完整提示词", "full prompt")}
                       {t("）", ")")}
                     </span>
+                    {result.openpose_preview_url && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold border bg-fuchsia-500/15 border-fuchsia-400/40 text-fuchsia-200 flex items-center gap-1.5">
+                        <img
+                          src={result.openpose_preview_url}
+                          alt="OpenPose"
+                          className="w-4 h-4 rounded-sm object-cover bg-black border border-fuchsia-400/40"
+                        />
+                        {t("已提取 OpenPose 骨架图", "OpenPose Skeleton Extracted")}
+                      </span>
+                    )}
                     {result.coverage_level && (
                       <span
                         className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
@@ -1091,6 +1140,9 @@ export const PromptConverterModal: React.FC<Props> = ({
                           imageWidth: referenceDims?.width,
                           imageHeight: referenceDims?.height,
                           referenceImageName: result.reference_image || undefined,
+                          referenceImageFile: referenceImage || undefined,
+                          openposeImage: result.openpose_image || undefined,
+                          openposePreviewUrl: result.openpose_preview_url || undefined,
                           coverageLevel: result.coverage_level || undefined,
                           coverageLabel: t(result.coverage_label_zh || "", result.coverage_label_en || "") || undefined,
                           negativeGuard: result.negative_guard || undefined,

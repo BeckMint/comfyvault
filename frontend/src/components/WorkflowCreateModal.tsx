@@ -265,6 +265,12 @@ export const WorkflowCreateModal: React.FC<Props> = ({
   const [poseStudioTarget, setPoseStudioTarget] = useState<{ nid: string; key: string } | null>(null);
   const [linkedRefImage, setLinkedRefImage] = useState<string | null>(initialPrefill?.referenceImageName || null);
   const [linkedSourcePrompt, setLinkedSourcePrompt] = useState<string | null>(initialPrefill?.sourcePrompt || null);
+  const [linkedOpenposeImage, setLinkedOpenposeImage] = useState<string | null>(initialPrefill?.openposeImage || null);
+  const [linkedOpenposePreviewUrl, setLinkedOpenposePreviewUrl] = useState<string | null>(
+    initialPrefill?.openposePreviewUrl || null
+  );
+  const [openposeEnabled, setOpenposeEnabled] = useState<boolean>(Boolean(initialPrefill?.openposeImage));
+  const [openposeStrength, setOpenposeStrength] = useState<number>(0.75);
   const [aiWriterTarget, setAiWriterTarget] = useState<{
     nid: string;
     key: string;
@@ -409,6 +415,9 @@ export const WorkflowCreateModal: React.FC<Props> = ({
     // Always reset linked reference image & source prompt when switching workflows unless explicitly prefilled
     setLinkedRefImage(prefill?.referenceImageName || null);
     setLinkedSourcePrompt(prefill?.sourcePrompt || null);
+    setLinkedOpenposeImage(prefill?.openposeImage || null);
+    setLinkedOpenposePreviewUrl(prefill?.openposePreviewUrl || null);
+    setOpenposeEnabled(Boolean(prefill?.openposeImage));
     setLoadingWf(true);
     try {
       const res = await api.loadWorkflowFile(filePath);
@@ -771,6 +780,8 @@ export const WorkflowCreateModal: React.FC<Props> = ({
         batch_count: batchCount,
         reference_image: linkedRefImage || undefined,
         source_prompt: linkedSourcePrompt || undefined,
+        openpose_image: openposeEnabled && linkedOpenposeImage ? linkedOpenposeImage : undefined,
+        openpose_strength: openposeEnabled && linkedOpenposeImage ? openposeStrength : undefined,
       });
       if (selectedPath) {
         try {
@@ -784,10 +795,13 @@ export const WorkflowCreateModal: React.FC<Props> = ({
               ` (Auto-injected triggers: ${res.injected_triggers.join(", ")})`
             )
           : "";
+      const poseNote = res.openpose_applied
+        ? t(`（已启用 OpenPose 骨架控姿 ${openposeStrength.toFixed(2)}）`, ` (OpenPose ControlNet ${openposeStrength.toFixed(2)})`)
+        : "";
       onSubmitted(
         t(
-          `工作流已提交 ${res.prompt_ids.length} 个生成任务到 ComfyUI！${trigNote}`,
-          `Submitted ${res.prompt_ids.length} workflow generation task(s) to ComfyUI!${trigNote}`
+          `工作流已提交 ${res.prompt_ids.length} 个生成任务到 ComfyUI！${trigNote}${poseNote}`,
+          `Submitted ${res.prompt_ids.length} workflow generation task(s) to ComfyUI!${trigNote}${poseNote}`
         )
       );
       onClose();
@@ -1070,7 +1084,74 @@ export const WorkflowCreateModal: React.FC<Props> = ({
                   {t("请从左侧选择一个工作流文件", "Please select a workflow file from the left")}
                 </div>
               ) : (
-                editableNodes.map((node) => {
+                <>
+                  {linkedOpenposeImage && (
+                    <div className="rounded-xl bg-fuchsia-950/25 border border-fuchsia-500/40 p-3 flex flex-wrap items-center gap-3.5">
+                      {linkedOpenposePreviewUrl && (
+                        <a
+                          href={linkedOpenposePreviewUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={t("点击新窗口查看提取的 OpenPose 骨架图", "Click to view extracted OpenPose skeleton")}
+                          className="shrink-0"
+                        >
+                          <img
+                            src={linkedOpenposePreviewUrl}
+                            alt="OpenPose Skeleton"
+                            className="w-14 h-14 rounded-lg object-contain bg-black border border-fuchsia-500/40"
+                          />
+                        </a>
+                      )}
+                      <div className="flex-1 min-w-[200px] space-y-1">
+                        <div className="flex items-center gap-2">
+                          <label className="flex items-center gap-1.5 text-xs font-semibold text-fuchsia-200 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={openposeEnabled}
+                              onChange={(e) => setOpenposeEnabled(e.target.checked)}
+                              className="accent-fuchsia-500"
+                            />
+                            {t("OpenPose 骨架控姿（Krea2 运行时自动注入）", "OpenPose Pose Control (Auto-injected for Krea2)")}
+                          </label>
+                        </div>
+                        <p className="text-[11px] text-fuchsia-200/70 leading-relaxed">
+                          {t(
+                            "无需修改原工作流文件：提交 Krea2 工作流时自动挂接 OpenPose ControlNet 锁定参考图骨架姿态（非 Krea2 工作流仅生效于提示词反推）。",
+                            "Non-destructive: automatically injects Krea2 OpenPose ControlNet at runtime without altering your workflow file."
+                          )}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span className="text-[11px] text-zinc-400">{t("控姿强度", "Strength")}</span>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={1.0}
+                          step={0.05}
+                          disabled={!openposeEnabled}
+                          value={openposeStrength}
+                          onChange={(e) => setOpenposeStrength(Number(e.target.value))}
+                          className="w-28 accent-fuchsia-500 disabled:opacity-40"
+                        />
+                        <span className="w-9 text-right font-mono text-xs text-fuchsia-300">
+                          {openposeStrength.toFixed(2)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLinkedOpenposeImage(null);
+                            setLinkedOpenposePreviewUrl(null);
+                            setOpenposeEnabled(false);
+                          }}
+                          title={t("移除骨架图", "Detach OpenPose skeleton")}
+                          className="p-1 rounded-md text-zinc-400 hover:text-rose-300 hover:bg-zinc-800"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {editableNodes.map((node) => {
                   const isLoadImage = node.class_type.toLowerCase().includes("loadimage");
                   const nodeOpts = fieldOptions[node.nid] || {};
                   const isPinned = pinnedNodeSet.has(node.nid);
@@ -1523,7 +1604,8 @@ export const WorkflowCreateModal: React.FC<Props> = ({
                       </div>
                     </div>
                   );
-                })
+                })}
+                </>
               )}
             </div>
           </div>
