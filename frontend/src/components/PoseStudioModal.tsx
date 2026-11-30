@@ -77,7 +77,7 @@ export const PoseStudioModal: React.FC<Props> = ({ onApply, onClose }) => {
   const [bonesState, setBonesState] = useState<Record<string, [number, number, number]>>({});
   const [modelRotation, setModelRotation] = useState<[number, number, number]>([0, 0, 0]);
   const [selectedBone, setSelectedBone] = useState<string>("__model__");
-  const [skinMode, setSkinMode] = useState<"dummy_white" | "naked">("dummy_white");
+  const [skinMode, setSkinMode] = useState<"dummy_white" | "naked">("naked");
   const [captureSizeIdx, setCaptureSizeIdx] = useState<number>(0);
   const [applying, setApplying] = useState(false);
 

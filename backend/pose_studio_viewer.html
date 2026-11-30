@@ -47,7 +47,7 @@ const loadingEl = document.getElementById("loading");
 const loadingText = document.getElementById("loading-text");
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x282828);
+scene.background = new THREE.Color(0xf2f3f5);
 
 const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.05, 100);
 camera.position.set(0, 1.05, 3.8);
@@ -92,7 +92,7 @@ let boneList = [];
 let restBonePositions = {};
 let currentPose = { bones: {}, bonePositions: {}, modelRotation: [0, 0, 0] };
 let currentShape = { gender: 0.0, age: 25, weight: 0.45, muscle: 0.35, height: 0.5, breast_size: 0.65, firmness: 0.65 };
-let currentSkin = "dummy_white";
+let currentSkin = "naked";
 let cachedTextures = {};
 const texLoader = new THREE.TextureLoader();
 
@@ -294,12 +294,13 @@ function mirrorPose() {
 
 function capturePng(width = 768, height = 1024) {
   const prevGrid = gridHelper.visible;
-  const prevW = renderer.domElement.width;
-  const prevH = renderer.domElement.height;
+  const prevBg = scene.background ? scene.background.clone() : null;
   const prevPR = renderer.getPixelRatio();
   const prevAspect = camera.aspect;
 
+  // VNCCS_QI2_PoseStudioV1.1 was trained on pure white [255,255,255] background with skin.png mannequin
   gridHelper.visible = false;
+  scene.background = new THREE.Color(0xffffff);
   renderer.setPixelRatio(1);
   renderer.setSize(width, height, false);
   camera.aspect = width / height;
@@ -309,6 +310,7 @@ function capturePng(width = 768, height = 1024) {
 
   // Restore viewport
   gridHelper.visible = prevGrid;
+  scene.background = prevBg;
   renderer.setPixelRatio(prevPR);
   renderer.setSize(window.innerWidth, window.innerHeight, true);
   camera.aspect = prevAspect;
