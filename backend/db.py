@@ -107,6 +107,7 @@ def _extract_openpose_info(raw_prompt_json: Optional[str]) -> Optional[Dict[str,
         return None
     if (
         "Krea2Control" not in raw_prompt_json
+        and "Krea2OstrisEdit" not in raw_prompt_json
         and "DWPreprocessor" not in raw_prompt_json
         and "Openpose" not in raw_prompt_json
         and "openpose" not in raw_prompt_json
@@ -142,8 +143,19 @@ def _extract_openpose_info(raw_prompt_json: Optional[str]) -> Optional[Dict[str,
                     pass
             if ins.get("lora_name"):
                 control_model = Path(str(ins["lora_name"]).replace("\\", "/")).name
-        elif ct == "Krea2ControlApply":
+        elif ct in ("Krea2ControlApply", "Krea2OstrisEditModelPatch"):
             used = True
+        elif ct in ("LoraLoaderModelOnly", "LoraLoader") and (
+            str(nid) == "__cv_pose_lora" or "openpose" in str(ins.get("lora_name") or "").lower()
+        ):
+            used = True
+            if ins.get("strength_model") is not None:
+                try:
+                    strength = round(float(ins["strength_model"]), 2)
+                except Exception:
+                    pass
+            if ins.get("lora_name"):
+                control_model = Path(str(ins["lora_name"]).replace("\\", "/")).name
         elif "dwpreprocessor" in ctl or "openpose" in ctl:
             used = True
         elif "controlnetapply" in ctl:

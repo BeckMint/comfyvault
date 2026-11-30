@@ -619,12 +619,13 @@ class VaultApp:
         openpose_image: str,
         strength: float,
     ) -> Tuple[Dict[str, Any], bool]:
-        """Dynamically splice Krea2 OpenPose ControlNet into any Krea2 workflow at runtime (without modifying saved files)."""
+        """Dynamically splice Krea2 OpenPose Control LoRA (ai-toolkit / Ostris Edit arch) into any Krea2 workflow at runtime."""
         if not openpose_image or strength <= 0:
             return prompt_json, False
-        # Skip if workflow already has Krea2ControlLoRALoader
+        # Skip if workflow already has Ostris Edit / Krea2 Control nodes
         if any(
-            isinstance(n, dict) and str(n.get("class_type") or "") == "Krea2ControlLoRALoader"
+            isinstance(n, dict)
+            and str(n.get("class_type") or "") in ("Krea2ControlLoRALoader", "Krea2OstrisEditModelPatch", "TextEncodeKrea2OstrisEdit")
             for n in prompt_json.values()
         ):
             return prompt_json, False
@@ -653,7 +654,7 @@ class VaultApp:
         out = copy.deepcopy(prompt_json)
         s_in = out[sampler_nid]["inputs"]
         orig_model_ref = s_in["model"]
-        orig_latent_ref = s_in["latent_image"]
+        orig_pos_ref = s_in.get("positive")
 
         out["__cv_pose_load"] = {
             "class_type": "LoadImage",
@@ -661,39 +662,69 @@ class VaultApp:
             "inputs": {"image": openpose_image},
         }
         out["__cv_pose_lora"] = {
-            "class_type": "Krea2ControlLoRALoader",
-            "_meta": {"title": "ComfyVault Krea2 OpenPose ControlNet"},
+            "class_type": "LoraLoaderModelOnly",
+            "_meta": {"title": "ComfyVault Krea2 OpenPose Control LoRA"},
             "inputs": {
                 "model": orig_model_ref,
                 "lora_name": "Krea2\\krea2_turbo_openpose_controlnet.safetensors",
-                "strength": float(strength),
+                "strength_model": float(strength),
             },
         }
-        out["__cv_pose_enc"] = {
-            "class_type": "Krea2ControlImageEncode",
-            "_meta": {"title": "ComfyVault OpenPose 编码"},
-            "inputs": {
-                "control_image": ["__cv_pose_load", 0],
-                "vae": [vae_nid, 0],
-                "latent": orig_latent_ref,
-                "resize": "match_latent_size",
-                "upscale_method": "lanczos",
-                "crop": "center",
-                "channel_mode": "rgb",
-                "normalize": "none",
-                "invert": False,
-                "batch_mode": "independent_images",
-            },
-        }
-        out["__cv_pose_apply"] = {
-            "class_type": "Krea2ControlApply",
-            "_meta": {"title": "ComfyVault 挂载 OpenPose 控姿"},
+        out["__cv_pose_patch"] = {
+            "class_type": "Krea2OstrisEditModelPatch",
+            "_meta": {"title": "ComfyVault Krea2 Ostris Edit 骨架控姿挂载"},
             "inputs": {
                 "model": ["__cv_pose_lora", 0],
-                "control_latent": ["__cv_pose_enc", 0],
+                "kv_cache": False,
             },
         }
-        s_in["model"] = ["__cv_pose_apply", 0]
+        s_in["model"] = ["__cv_pose_patch", 0]
+
+        # Wire positive conditioning through TextEncodeKrea2OstrisEdit (preferred: Qwen3-VL + VAE ref latent)
+        wired_pos = False
+        if isinstance(orig_pos_ref, list) and len(orig_pos_ref) >= 1:
+            pos_nid = str(orig_pos_ref[0])
+            pos_node = out.get(pos_nid)
+            if (
+                isinstance(pos_node, dict)
+                and str(pos_node.get("class_type") or "") == "CLIPTextEncode"
+                and isinstance(pos_node.get("inputs"), dict)
+                and "clip" in pos_node["inputs"]
+                and "text" in pos_node["inputs"]
+            ):
+                out["__cv_pose_cond"] = {
+                    "class_type": "TextEncodeKrea2OstrisEdit",
+                    "_meta": {"title": "ComfyVault Krea2 OpenPose 文本+骨架编码"},
+                    "inputs": {
+                        "clip": pos_node["inputs"]["clip"],
+                        "prompt": pos_node["inputs"]["text"],
+                        "vae": [vae_nid, 0],
+                        "image1": ["__cv_pose_load", 0],
+                    },
+                }
+                s_in["positive"] = ["__cv_pose_cond", 0]
+                wired_pos = True
+
+        if not wired_pos and isinstance(orig_pos_ref, list):
+            # Fallback for non-CLIPTextEncode positive chains: attach VAE-encoded skeleton via ReferenceLatent
+            out["__cv_pose_vae_enc"] = {
+                "class_type": "VAEEncode",
+                "_meta": {"title": "ComfyVault OpenPose VAE 编码"},
+                "inputs": {
+                    "pixels": ["__cv_pose_load", 0],
+                    "vae": [vae_nid, 0],
+                },
+            }
+            out["__cv_pose_ref_lat"] = {
+                "class_type": "ReferenceLatent",
+                "_meta": {"title": "ComfyVault OpenPose 参考潜空间"},
+                "inputs": {
+                    "conditioning": orig_pos_ref,
+                    "latent": ["__cv_pose_vae_enc", 0],
+                },
+            }
+            s_in["positive"] = ["__cv_pose_ref_lat", 0]
+
         return out, True
 
     async def handle_run_workflow(self, request: web.Request) -> web.Response:
