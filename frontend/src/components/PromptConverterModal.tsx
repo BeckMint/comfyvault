@@ -33,6 +33,7 @@ export interface WorkflowPrefillPayload {
   imageWidth?: number;
   imageHeight?: number;
   referenceImageName?: string;
+  referenceImageFile?: File | null;
   coverageLevel?: string | null;
   coverageLabel?: string | null;
   negativeGuard?: string | null;
@@ -423,6 +424,7 @@ export const PromptConverterModal: React.FC<Props> = ({
           imageWidth: referenceDims?.width,
           imageHeight: referenceDims?.height,
           referenceImageName: res.reference_image || undefined,
+          referenceImageFile: referenceImage || undefined,
           coverageLevel: res.coverage_level || undefined,
           coverageLabel: t(res.coverage_label_zh || "", res.coverage_label_en || "") || undefined,
           negativeGuard: res.negative_guard || undefined,
@@ -1179,6 +1181,7 @@ export const PromptConverterModal: React.FC<Props> = ({
                     imageWidth: referenceDims?.width,
                     imageHeight: referenceDims?.height,
                     referenceImageName: result.reference_image || undefined,
+                    referenceImageFile: referenceImage || undefined,
                     coverageLevel: result.coverage_level || undefined,
                     coverageLabel: t(result.coverage_label_zh || "", result.coverage_label_en || "") || undefined,
                     negativeGuard: result.negative_guard || undefined,

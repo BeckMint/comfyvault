@@ -481,6 +481,33 @@ export const WorkflowCreateModal: React.FC<Props> = ({
       setWorkflowJson(res.workflow_json);
       setUiTitles(res.ui_titles || {});
       setFieldOptions(res.field_options || {});
+      setUploadedPreviews({});
+
+      // If prefilled from PromptConverter with a reference image and this workflow has an OpenPose/Pose LoadImage node, auto-upload & fill it!
+      if (prefill?.referenceImageFile) {
+        const titles = res.ui_titles || {};
+        const hasPoseControl = Object.values(nextPrompt).some((n: any) =>
+          /dwpreprocessor|openpose|krea2control/i.test(String(n?.class_type || ""))
+        );
+        let poseTarget: { nid: string; key: string } | null = null;
+        for (const [nid, nd] of Object.entries(nextPrompt)) {
+          if (!nd?.class_type?.toLowerCase().includes("loadimage") || !nd.inputs) continue;
+          const title = String(nd._meta?.title || titles[nid] || "");
+          if (/骨架|openpose|姿态参考|pose/i.test(title) || hasPoseControl) {
+            const imgKey = Object.keys(nd.inputs).find((k) => {
+              const kl = k.toLowerCase();
+              return kl === "image" || kl === "widget_0";
+            });
+            if (imgKey) {
+              poseTarget = { nid, key: imgKey };
+              break;
+            }
+          }
+        }
+        if (poseTarget) {
+          handleUploadImageForNode(poseTarget.nid, poseTarget.key, prefill.referenceImageFile);
+        }
+      }
     } catch (e: any) {
       onError(t(`解析工作流失败: ${e.message}`, `Failed to parse workflow: ${e.message}`));
     } finally {
