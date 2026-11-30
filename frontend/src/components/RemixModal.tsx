@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { BookMarked, ClipboardPaste, GripVertical, ImagePlus, Images, Pin, Play, Save, Search, Shuffle, SlidersHorizontal, Wand2, Workflow, X } from "lucide-react";
+import { BookMarked, ClipboardPaste, GripVertical, ImagePlus, Images, Pin, Play, Save, Search, Shuffle, SlidersHorizontal, User, Wand2, Workflow, X } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { AssetDetail, AssetListItem, ComfyStatus, PromptNodeEntry, SnippetItem } from "../types";
 import { AssetPickerModal } from "./AssetPickerModal";
 import { InlinePromptWriterModal } from "./InlinePromptWriterModal";
 import { PersistentTextarea } from "./PersistentTextarea";
+import { PoseStudioModal } from "./PoseStudioModal";
 import { PowerLoraEditor } from "./PowerLoraEditor";
 
 interface Props {
@@ -146,6 +147,7 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
   const [showSnippets, setShowSnippets] = useState(false);
   const [uploadedPreviews, setUploadedPreviews] = useState<Record<string, string>>({});
   const [assetPickerTarget, setAssetPickerTarget] = useState<{ nid: string; key: string } | null>(null);
+  const [poseStudioTarget, setPoseStudioTarget] = useState<{ nid: string; key: string } | null>(null);
   const [linkedSourcePrompt, setLinkedSourcePrompt] = useState<string | null>(detail.source_prompt || null);
 
   useEffect(() => {
@@ -320,7 +322,7 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
   // Global Ctrl+V paste support for LoadImage nodes in RemixModal
   useEffect(() => {
     const onWindowPaste = (e: ClipboardEvent) => {
-      if (aiWriterTarget || assetPickerTarget) return;
+      if (aiWriterTarget || assetPickerTarget || poseStudioTarget) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       let imageBlob: File | null = null;
@@ -364,7 +366,7 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
     };
     window.addEventListener("paste", onWindowPaste);
     return () => window.removeEventListener("paste", onWindowPaste);
-  }, [otherEditableNodes, aiWriterTarget, assetPickerTarget]);
+  }, [otherEditableNodes, aiWriterTarget, assetPickerTarget, poseStudioTarget]);
 
   const handleSave = async () => {
     if (!promptJson) return;
@@ -994,6 +996,17 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
                                       <Images className="w-3 h-3" />
                                       {t("资产库", "Gallery")}
                                     </button>
+                                    {/pose|vnccs|姿势|人偶/i.test(`${node.title} ${key}`) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setPoseStudioTarget({ nid: node.nid, key })}
+                                        title={t("打开 VNCCS 3D 人偶姿势调试弹窗", "Open VNCCS 3D Pose Studio")}
+                                        className="h-7 px-2.5 rounded bg-purple-600 hover:bg-purple-500 border border-purple-400/50 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
+                                      >
+                                        <User className="w-3 h-3" />
+                                        {t("3D 姿势调试", "3D Pose")}
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -1114,6 +1127,16 @@ export const RemixModal: React.FC<Props> = ({ detail, comfyStatus, onClose, onSa
           </div>
         </div>
       </div>
+
+      {poseStudioTarget && (
+        <PoseStudioModal
+          onClose={() => setPoseStudioTarget(null)}
+          onApply={async (file, poseName) => {
+            await handleUploadImage(poseStudioTarget.nid, poseStudioTarget.key, file);
+            onSubmitted(t(`已应用 3D 人偶姿势：${poseName}`, `Applied 3D pose: ${poseName}`));
+          }}
+        />
+      )}
 
       {assetPickerTarget && (
         <AssetPickerModal

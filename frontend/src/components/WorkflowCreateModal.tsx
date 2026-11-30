@@ -14,6 +14,7 @@ import {
   Search,
   Settings,
   Shuffle,
+  User,
   Wand2,
   Workflow,
   X,
@@ -24,6 +25,7 @@ import type { AssetListItem, ComfyStatus, SnippetItem, WorkflowFileItem } from "
 import { AssetPickerModal } from "./AssetPickerModal";
 import { InlinePromptWriterModal } from "./InlinePromptWriterModal";
 import { PersistentTextarea } from "./PersistentTextarea";
+import { PoseStudioModal } from "./PoseStudioModal";
 import { PowerLoraEditor } from "./PowerLoraEditor";
 import { WorkflowIconModal } from "./WorkflowIconModal";
 import type { WorkflowPrefillPayload } from "./PromptConverterModal";
@@ -260,6 +262,7 @@ export const WorkflowCreateModal: React.FC<Props> = ({
   const [focusedField, setFocusedField] = useState<{ nid: string; key: string } | null>(null);
   const [uploadedPreviews, setUploadedPreviews] = useState<Record<string, string>>({});
   const [assetPickerTarget, setAssetPickerTarget] = useState<{ nid: string; key: string } | null>(null);
+  const [poseStudioTarget, setPoseStudioTarget] = useState<{ nid: string; key: string } | null>(null);
   const [linkedRefImage, setLinkedRefImage] = useState<string | null>(initialPrefill?.referenceImageName || null);
   const [linkedSourcePrompt, setLinkedSourcePrompt] = useState<string | null>(initialPrefill?.sourcePrompt || null);
   const [aiWriterTarget, setAiWriterTarget] = useState<{
@@ -642,7 +645,7 @@ export const WorkflowCreateModal: React.FC<Props> = ({
   // Global Ctrl+V paste support for LoadImage nodes in this modal
   useEffect(() => {
     const onWindowPaste = (e: ClipboardEvent) => {
-      if (iconModalTarget || aiWriterTarget || assetPickerTarget) return;
+      if (iconModalTarget || aiWriterTarget || assetPickerTarget || poseStudioTarget) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       let imageBlob: File | null = null;
@@ -687,7 +690,7 @@ export const WorkflowCreateModal: React.FC<Props> = ({
     };
     window.addEventListener("paste", onWindowPaste);
     return () => window.removeEventListener("paste", onWindowPaste);
-  }, [editableNodes, iconModalTarget, aiWriterTarget, assetPickerTarget]);
+  }, [editableNodes, iconModalTarget, aiWriterTarget, assetPickerTarget, poseStudioTarget]);
 
   const filteredFiles = useMemo(() => {
     const q = fileSearch.trim().toLowerCase();
@@ -1397,6 +1400,17 @@ export const WorkflowCreateModal: React.FC<Props> = ({
                                       <Images className="w-3.5 h-3.5" />
                                       {t("从资产库选择", "From Gallery")}
                                     </button>
+                                    {/pose|vnccs|姿势|人偶/i.test(`${node.title} ${key}`) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setPoseStudioTarget({ nid: node.nid, key })}
+                                        title={t("打开 VNCCS 3D 人偶姿势调试弹窗", "Open VNCCS 3D Pose Studio")}
+                                        className="h-8 px-3 rounded-lg bg-purple-600 hover:bg-purple-500 border border-purple-400/50 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 shadow transition-colors"
+                                      >
+                                        <User className="w-3.5 h-3.5" />
+                                        {t("3D 姿势调试", "3D Pose Studio")}
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -1567,6 +1581,16 @@ export const WorkflowCreateModal: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      {poseStudioTarget && (
+        <PoseStudioModal
+          onClose={() => setPoseStudioTarget(null)}
+          onApply={async (file, poseName) => {
+            await handleUploadImageForNode(poseStudioTarget.nid, poseStudioTarget.key, file);
+            onSubmitted(t(`已应用 3D 人偶姿势：${poseName}`, `Applied 3D pose: ${poseName}`));
+          }}
+        />
+      )}
 
       {assetPickerTarget && (
         <AssetPickerModal

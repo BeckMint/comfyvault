@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>VNCCS 3D Pose Studio</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #1c1f26; color: #e4e4e7; font-family: system-ui, -apple-system, sans-serif; }
+  #viewport { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #loading {
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(16, 20, 31, 0.92); z-index: 20; gap: 10px; font-size: 13px; color: #cbd5e1;
+  }
+  .spinner {
+    width: 28px; height: 28px; border: 3px solid rgba(129, 140, 248, 0.25);
+    border-top-color: #818cf8; border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #hud {
+    position: fixed; bottom: 10px; left: 10px; z-index: 10; pointer-events: none;
+    background: rgba(15, 18, 26, 0.72); border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 8px; padding: 5px 10px; font-size: 11px; color: #cbd5e1;
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/api/pose-studio/vnccs-web/vendor/three/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="viewport"></div>
+<div id="loading"><div class="spinner"></div><div id="loading-text">正在加载 VNCCS MakeHuman 3D 人偶...</div></div>
+<div id="hud">左键拖拽旋转视角 · 滚轮缩放 · 右键平移</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "/api/pose-studio/vnccs-web/vendor/three/OrbitControls.js";
+import { loadMorphPack, buildStaticModelData, solveMorph } from "/api/pose-studio/vnccs-web/pose_studio/morph_runtime.mjs";
+
+const DEG2RAD = Math.PI / 180;
+const viewport = document.getElementById("viewport");
+const loadingEl = document.getElementById("loading");
+const loadingText = document.getElementById("loading-text");
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x282828);
+
+const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.05, 100);
+camera.position.set(0, 1.05, 3.8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+viewport.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.target.set(0, 0.95, 0);
+controls.minDistance = 0.7;
+controls.maxDistance = 12;
+controls.update();
+
+// Studio 3-point lighting matching VNCCS PoseStudio look
+const ambient = new THREE.AmbientLight(0xffffff, 0.72);
+scene.add(ambient);
+const keyLight = new THREE.DirectionalLight(0xfff8f0, 1.35);
+keyLight.position.set(2.5, 4.0, 3.5);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0xdbeafe, 0.55);
+fillLight.position.set(-3.0, 2.2, 2.0);
+scene.add(fillLight);
+const rimLight = new THREE.DirectionalLight(0xffffff, 0.48);
+rimLight.position.set(0.0, 3.0, -3.5);
+scene.add(rimLight);
+
+const gridHelper = new THREE.GridHelper(4, 16, 0x4b5563, 0x2f3542);
+gridHelper.position.y = 0;
+scene.add(gridHelper);
+
+let morphPack = null;
+let skinnedMesh = null;
+let bonesMap = {};
+let boneList = [];
+let restBonePositions = {};
+let currentPose = { bones: {}, bonePositions: {}, modelRotation: [0, 0, 0] };
+let currentShape = { gender: 0.0, age: 25, weight: 0.45, muscle: 0.35, height: 0.5, breast_size: 0.65, firmness: 0.65 };
+let currentSkin = "dummy_white";
+let cachedTextures = {};
+const texLoader = new THREE.TextureLoader();
+
+function loadSkinTex(skinType) {
+  const fileMap = {
+    dummy_white: "skin_dummy.png",
+    naked: "skin.png",
+    naked_marks: "skin_marks.png",
+  };
+  const fname = fileMap[skinType] || "skin_dummy.png";
+  if (cachedTextures[fname]) return Promise.resolve(cachedTextures[fname]);
+  return new Promise((resolve) => {
+    texLoader.load(
+      `/api/pose-studio/vnccs-web/pose_studio/textures/${fname}`,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.flipY = false;
+        cachedTextures[fname] = tex;
+        resolve(tex);
+      },
+      undefined,
+      () => resolve(null)
+    );
+  });
+}
+
+async function buildMannequin() {
+  if (!morphPack) return;
+  const staticData = buildStaticModelData(morphPack, false);
+  const solved = solveMorph(morphPack, currentShape);
+
+  // Convert MakeHuman scale (~10 units tall or ~1.7m): measure bounding box height and normalize to ~1.72m standing on y=0
+  const rawVerts = solved.vertices;
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = 1; i < rawVerts.length; i += 3) {
+    if (rawVerts[i] < minY) minY = rawVerts[i];
+    if (rawVerts[i] > maxY) maxY = rawVerts[i];
+  }
+  const heightSpan = Math.max(0.01, maxY - minY);
+  const scale = heightSpan > 4.0 ? (1.72 / heightSpan) : 1.0;
+  const yOffset = -minY * scale;
+
+  const verts = new Float32Array(rawVerts.length);
+  for (let i = 0; i < rawVerts.length; i += 3) {
+    verts[i] = rawVerts[i] * scale;
+    verts[i + 1] = rawVerts[i + 1] * scale + yOffset;
+    verts[i + 2] = rawVerts[i + 2] * scale;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(verts, 3));
+  geometry.setAttribute("uv", new THREE.BufferAttribute(staticData.uvs, 2));
+  geometry.setIndex(new THREE.BufferAttribute(staticData.indices, 1));
+  geometry.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(staticData.skinIndices, 4));
+  geometry.setAttribute("skinWeight", new THREE.Float32BufferAttribute(staticData.skinWeights, 4));
+  geometry.computeVertexNormals();
+
+  // Build skeleton
+  bonesMap = {};
+  boneList = [];
+  const rootBones = [];
+  const bPos = solved.bonePositions;
+  staticData.bones.forEach((bInfo, idx) => {
+    const bone = new THREE.Bone();
+    bone.name = bInfo.name;
+    const head = [
+      bPos[idx * 6] * scale,
+      bPos[idx * 6 + 1] * scale + yOffset,
+      bPos[idx * 6 + 2] * scale,
+    ];
+    bone.userData = { headPos: head, parentName: bInfo.parent };
+    bone.position.set(head[0], head[1], head[2]);
+    bonesMap[bone.name] = bone;
+    boneList.push(bone);
+  });
+
+  for (const bone of boneList) {
+    const pName = bone.userData.parentName;
+    if (pName && bonesMap[pName]) {
+      const parent = bonesMap[pName];
+      parent.add(bone);
+      const ph = parent.userData.headPos;
+      const ch = bone.userData.headPos;
+      bone.position.set(ch[0] - ph[0], ch[1] - ph[1], ch[2] - ph[2]);
+    } else {
+      rootBones.push(bone);
+    }
+  }
+
+  restBonePositions = {};
+  for (const b of boneList) restBonePositions[b.name] = b.position.clone();
+
+  const tex = await loadSkinTex(currentSkin);
+  const material = new THREE.MeshStandardMaterial({
+    color: tex ? 0xffffff : 0xd8c8be,
+    map: tex || null,
+    roughness: 0.62,
+    metalness: 0.04,
+  });
+
+  if (skinnedMesh) {
+    scene.remove(skinnedMesh);
+    skinnedMesh.geometry.dispose();
+    skinnedMesh.material.dispose();
+  }
+
+  skinnedMesh = new THREE.SkinnedMesh(geometry, material);
+  for (const rb of rootBones) skinnedMesh.add(rb);
+  const skeleton = new THREE.Skeleton(boneList);
+  skinnedMesh.bind(skeleton);
+  scene.add(skinnedMesh);
+
+  applyPoseInternal(currentPose, false);
+}
+
+function applyPoseInternal(pose, resetCamera = false) {
+  if (!skinnedMesh) return;
+  const bones = (pose && pose.bones) || {};
+  const modelRot = (pose && pose.modelRotation) || [0, 0, 0];
+
+  for (const b of boneList) {
+    b.rotation.set(0, 0, 0);
+    if (restBonePositions[b.name]) b.position.copy(restBonePositions[b.name]);
+  }
+  for (const [bName, rot] of Object.entries(bones)) {
+    const bone = bonesMap[bName];
+    if (bone && Array.isArray(rot) && rot.length >= 3) {
+      bone.rotation.set(rot[0] * DEG2RAD, rot[1] * DEG2RAD, rot[2] * DEG2RAD);
+    }
+  }
+  skinnedMesh.rotation.set(
+    (modelRot[0] || 0) * DEG2RAD,
+    (modelRot[1] || 0) * DEG2RAD,
+    (modelRot[2] || 0) * DEG2RAD
+  );
+  skinnedMesh.updateMatrixWorld(true);
+
+  if (resetCamera) {
+    frameCharacter();
+  }
+}
+
+function frameCharacter(azimuthDeg = 0, elevationDeg = 8, distScale = 1.0) {
+  if (!skinnedMesh) return;
+  skinnedMesh.updateMatrixWorld(true);
+  // Compute approximate center from pelvis & head bones
+  let minY = Infinity, maxY = -Infinity, sumX = 0, sumZ = 0, cnt = 0;
+  const v = new THREE.Vector3();
+  for (const b of boneList) {
+    b.getWorldPosition(v);
+    if (Number.isFinite(v.y)) {
+      if (v.y < minY) minY = v.y;
+      if (v.y > maxY) maxY = v.y;
+      sumX += v.x;
+      sumZ += v.z;
+      cnt++;
+    }
+  }
+  const cx = cnt ? sumX / cnt : 0;
+  const cz = cnt ? sumZ / cnt : 0;
+  const cy = Number.isFinite(minY) ? (minY + maxY) * 0.5 : 0.9;
+  const span = Number.isFinite(minY) ? Math.max(0.7, maxY - minY + 0.35) : 1.75;
+  const fovRad = camera.fov * DEG2RAD;
+  const dist = (span * 0.62) / Math.tan(fovRad * 0.5) * distScale;
+
+  const az = azimuthDeg * DEG2RAD;
+  const el = elevationDeg * DEG2RAD;
+  controls.target.set(cx, cy, cz);
+  camera.position.set(
+    cx + dist * Math.cos(el) * Math.sin(az),
+    cy + dist * Math.sin(el),
+    cz + dist * Math.cos(el) * Math.cos(az)
+  );
+  controls.update();
+}
+
+function mirrorPose() {
+  const src = currentPose.bones || {};
+  const next = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (!Array.isArray(v) || v.length < 3) continue;
+    let targetKey = k;
+    if (k.endsWith("_l")) targetKey = k.slice(0, -2) + "_r";
+    else if (k.endsWith("_r")) targetKey = k.slice(0, -2) + "_l";
+    next[targetKey] = [v[0], -v[1], -v[2]];
+  }
+  currentPose = {
+    ...currentPose,
+    bones: next,
+    modelRotation: [
+      currentPose.modelRotation?.[0] || 0,
+      -(currentPose.modelRotation?.[1] || 0),
+      -(currentPose.modelRotation?.[2] || 0),
+    ],
+  };
+  applyPoseInternal(currentPose, false);
+  window.parent.postMessage({ type: "pose_state", bones: currentPose.bones, modelRotation: currentPose.modelRotation }, "*");
+}
+
+function capturePng(width = 768, height = 1024) {
+  const prevGrid = gridHelper.visible;
+  const prevW = renderer.domElement.width;
+  const prevH = renderer.domElement.height;
+  const prevPR = renderer.getPixelRatio();
+  const prevAspect = camera.aspect;
+
+  gridHelper.visible = false;
+  renderer.setPixelRatio(1);
+  renderer.setSize(width, height, false);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+  const dataUrl = renderer.domElement.toDataURL("image/png");
+
+  // Restore viewport
+  gridHelper.visible = prevGrid;
+  renderer.setPixelRatio(prevPR);
+  renderer.setSize(window.innerWidth, window.innerHeight, true);
+  camera.aspect = prevAspect;
+  camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+  return dataUrl;
+}
+
+window.addEventListener("message", async (ev) => {
+  const msg = ev.data;
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "apply_pose") {
+    currentPose = {
+      bones: JSON.parse(JSON.stringify(msg.pose?.bones || {})),
+      bonePositions: JSON.parse(JSON.stringify(msg.pose?.bonePositions || {})),
+      modelRotation: [...(msg.pose?.modelRotation || [0, 0, 0])],
+    };
+    applyPoseInternal(currentPose, Boolean(msg.resetCamera));
+    window.parent.postMessage({ type: "pose_state", bones: currentPose.bones, modelRotation: currentPose.modelRotation }, "*");
+  } else if (msg.type === "set_bone") {
+    const { bone, rotation } = msg;
+    if (bone === "__model__") {
+      currentPose.modelRotation = rotation;
+    } else {
+      if (!currentPose.bones) currentPose.bones = {};
+      currentPose.bones[bone] = rotation;
+    }
+    applyPoseInternal(currentPose, false);
+  } else if (msg.type === "camera_preset") {
+    frameCharacter(msg.azimuth || 0, msg.elevation || 8, msg.distScale || 1.0);
+  } else if (msg.type === "set_skin") {
+    currentSkin = msg.skin || "dummy_white";
+    const tex = await loadSkinTex(currentSkin);
+    if (skinnedMesh && skinnedMesh.material) {
+      skinnedMesh.material.map = tex || null;
+      skinnedMesh.material.color.setHex(tex ? 0xffffff : 0xd8c8be);
+      skinnedMesh.material.needsUpdate = true;
+    }
+  } else if (msg.type === "set_shape") {
+    currentShape = { ...currentShape, ...(msg.shape || {}) };
+    await buildMannequin();
+  } else if (msg.type === "set_bg") {
+    scene.background = new THREE.Color(msg.color || "#282828");
+  } else if (msg.type === "mirror_pose") {
+    mirrorPose();
+  } else if (msg.type === "reset_pose") {
+    currentPose = { bones: {}, bonePositions: {}, modelRotation: [0, 0, 0] };
+    applyPoseInternal(currentPose, true);
+    window.parent.postMessage({ type: "pose_state", bones: currentPose.bones, modelRotation: currentPose.modelRotation }, "*");
+  } else if (msg.type === "capture") {
+    const dataUrl = capturePng(msg.width || 768, msg.height || 1024);
+    window.parent.postMessage({ type: "captured", requestId: msg.requestId, dataUrl }, "*");
+  }
+});
+
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+
+(async () => {
+  try {
+    morphPack = await loadMorphPack("/api/pose-studio/vnccs-web/pose_studio/assets/pose_studio_makehuman.v2.bin.gz");
+    await buildMannequin();
+    frameCharacter(0, 8, 1.05);
+    loadingEl.style.display = "none";
+    window.parent.postMessage({ type: "ready", bones: boneList.map((b) => b.name) }, "*");
+  } catch (err) {
+    loadingText.textContent = "加载 3D 人偶失败: " + (err?.message || err);
+    window.parent.postMessage({ type: "error", message: String(err?.message || err) }, "*");
+  }
+})();
+</script>
+</body>
+</html>

@@ -2091,6 +2091,87 @@ class VaultApp:
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 
+    def _vnccs_root(self) -> Path:
+        return (COMFY_ROOT / "custom_nodes" / "ComfyUI_VNCCS_Utils").resolve()
+
+    async def handle_pose_studio_poses(self, request: web.Request) -> web.Response:
+        from urllib.parse import quote
+
+        pose_root = self._vnccs_root() / "PoseLibrary"
+        if not pose_root.exists():
+            return web.json_response({"items": [], "total": 0, "installed": False})
+
+        def _scan() -> list:
+            items = []
+            for p in sorted(pose_root.rglob("*.json")):
+                if any(part.startswith(".") for part in p.parts):
+                    continue
+                if p.name.lower() in ("pose_library.json", "manifest.json", "repositories.json"):
+                    continue
+                try:
+                    rel = p.relative_to(pose_root).as_posix()
+                except Exception:
+                    continue
+                parts = rel.split("/")
+                repo = parts[0] if len(parts) > 1 else "local"
+                category = parts[-2] if len(parts) >= 2 else "Uncategorized"
+                if category in ("poses", "local_user_poses"):
+                    category = "精选姿势"
+                preview_rel = None
+                for ext in (".webp", ".png", ".jpg", ".jpeg"):
+                    cand = p.with_suffix(ext)
+                    if cand.is_file():
+                        preview_rel = cand.relative_to(pose_root).as_posix()
+                        break
+                items.append(
+                    {
+                        "id": rel,
+                        "name": p.stem,
+                        "category": category,
+                        "repo": repo,
+                        "json_url": f"/api/pose-studio/file/{quote(rel, safe='/')}",
+                        "preview_url": f"/api/pose-studio/file/{quote(preview_rel, safe='/')}" if preview_rel else None,
+                    }
+                )
+            items.sort(key=lambda x: (x["category"].lower(), x["name"].lower()))
+            return items
+
+        items = await asyncio.to_thread(_scan)
+        return web.json_response({"items": items, "total": len(items), "installed": True})
+
+    async def handle_pose_studio_file(self, request: web.Request) -> web.StreamResponse:
+        rel = (request.match_info.get("rel") or "").replace("\\", "/").lstrip("/")
+        if not rel or ".." in rel.split("/"):
+            return web.json_response({"error": "Invalid path"}, status=400)
+        pose_root = (self._vnccs_root() / "PoseLibrary").resolve()
+        target = (pose_root / rel).resolve()
+        if not str(target).lower().startswith(str(pose_root).lower() + os.sep) or not target.is_file():
+            return web.json_response({"error": "Not found"}, status=404)
+        return web.FileResponse(target)
+
+    async def handle_pose_studio_vnccs_web(self, request: web.Request) -> web.StreamResponse:
+        rel = (request.match_info.get("rel") or "").replace("\\", "/").lstrip("/")
+        if not rel or ".." in rel.split("/"):
+            return web.json_response({"error": "Invalid path"}, status=400)
+        web_root = (self._vnccs_root() / "web").resolve()
+        target = (web_root / rel).resolve()
+        if not str(target).lower().startswith(str(web_root).lower() + os.sep) or not target.is_file():
+            return web.json_response({"error": "Not found"}, status=404)
+        suf = target.suffix.lower()
+        if suf in (".js", ".mjs"):
+            return web.Response(body=target.read_bytes(), content_type="application/javascript")
+        if suf == ".gz":
+            return web.Response(body=target.read_bytes(), content_type="application/octet-stream")
+        return web.FileResponse(target)
+
+    async def handle_pose_studio_viewer(self, request: web.Request) -> web.StreamResponse:
+        html_path = Path(__file__).parent / "pose_studio_viewer.html"
+        if not html_path.is_file():
+            return web.Response(text="Pose Studio viewer not found", status=404)
+        resp = web.FileResponse(html_path)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
     async def handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=25)
         await ws.prepare(request)
@@ -2210,6 +2291,10 @@ class VaultApp:
         app.router.add_post("/api/prompt-converter/reset", self.handle_prompt_converter_reset)
         app.router.add_post("/api/prompt-converter/inspect-workflow", self.handle_prompt_converter_inspect_workflow)
         app.router.add_post("/api/prompt-converter/convert", self.handle_prompt_converter_convert)
+        app.router.add_get("/api/pose-studio/poses", self.handle_pose_studio_poses)
+        app.router.add_get("/api/pose-studio/file/{rel:.*}", self.handle_pose_studio_file)
+        app.router.add_get("/api/pose-studio/vnccs-web/{rel:.*}", self.handle_pose_studio_vnccs_web)
+        app.router.add_get("/api/pose-studio/viewer", self.handle_pose_studio_viewer)
         app.router.add_get("/api/thumbs/{name}", self.handle_thumb)
         app.router.add_get("/api/ref-images/{name}", self.handle_ref_image)
         app.router.add_get("/api/thumb-by-id/{id:\\d+}", self.handle_thumb_by_id)
