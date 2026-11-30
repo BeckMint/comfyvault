@@ -656,32 +656,47 @@ class VaultApp:
         orig_model_ref = s_in["model"]
         orig_pos_ref = s_in.get("positive")
 
+        # 1. Load skeleton image & scale it to latent resolution
         out["__cv_pose_load"] = {
             "class_type": "LoadImage",
             "_meta": {"title": "ComfyVault OpenPose 骨架图"},
             "inputs": {"image": openpose_image},
         }
-        out["__cv_pose_lora"] = {
-            "class_type": "LoraLoaderModelOnly",
-            "_meta": {"title": "ComfyVault Krea2 OpenPose Control LoRA"},
-            "inputs": {
-                "model": orig_model_ref,
-                "lora_name": "Krea2\\krea2_turbo_openpose_controlnet.safetensors",
-                "strength_model": float(strength),
-            },
+        out["__cv_pose_scale"] = {
+            "class_type": "FluxKontextImageScale",
+            "_meta": {"title": "ComfyVault OpenPose 骨架尺寸对齐"},
+            "inputs": {"image": ["__cv_pose_load", 0]},
         }
+
+        # 2. Patch model with kv_cache=True (author official setup) and apply OpenPose LoRA
         out["__cv_pose_patch"] = {
             "class_type": "Krea2OstrisEditModelPatch",
             "_meta": {"title": "ComfyVault Krea2 Ostris Edit 骨架控姿挂载"},
             "inputs": {
-                "model": ["__cv_pose_lora", 0],
-                "kv_cache": False,
+                "model": orig_model_ref,
+                "kv_cache": True,
             },
         }
-        s_in["model"] = ["__cv_pose_patch", 0]
+        out["__cv_pose_lora"] = {
+            "class_type": "LoraLoaderModelOnly",
+            "_meta": {"title": "ComfyVault Krea2 OpenPose Control LoRA"},
+            "inputs": {
+                "model": ["__cv_pose_patch", 0],
+                "lora_name": "Krea2\\krea2_turbo_openpose_controlnet.safetensors",
+                "strength_model": float(strength),
+            },
+        }
+        s_in["model"] = ["__cv_pose_lora", 0]
 
-        # Wire positive conditioning through TextEncodeKrea2OstrisEdit (preferred: Qwen3-VL + VAE ref latent)
-        wired_pos = False
+        # 3. For Krea2 Turbo edit/pose models, CFG must be 1.0 to eliminate black spots & noise burn-in
+        if "cfg" in s_in:
+            try:
+                if float(s_in["cfg"]) > 1.0:
+                    s_in["cfg"] = 1.0
+            except Exception:
+                pass
+
+        # 4. Wire positive conditioning through TextEncodeKrea2OstrisEdit + FluxKontextMultiReferenceLatentMethod
         if isinstance(orig_pos_ref, list) and len(orig_pos_ref) >= 1:
             pos_nid = str(orig_pos_ref[0])
             pos_node = out.get(pos_nid)
@@ -690,40 +705,57 @@ class VaultApp:
                 and str(pos_node.get("class_type") or "") == "CLIPTextEncode"
                 and isinstance(pos_node.get("inputs"), dict)
                 and "clip" in pos_node["inputs"]
-                and "text" in pos_node["inputs"]
             ):
-                out["__cv_pose_cond"] = {
+                out["__cv_pose_cond_pos"] = {
                     "class_type": "TextEncodeKrea2OstrisEdit",
-                    "_meta": {"title": "ComfyVault Krea2 OpenPose 文本+骨架编码"},
+                    "_meta": {"title": "ComfyVault Krea2 正向骨架编码"},
                     "inputs": {
                         "clip": pos_node["inputs"]["clip"],
-                        "prompt": pos_node["inputs"]["text"],
+                        "prompt": pos_node["inputs"].get("text", ""),
                         "vae": [vae_nid, 0],
-                        "image1": ["__cv_pose_load", 0],
+                        "image1": ["__cv_pose_scale", 0],
                     },
                 }
-                s_in["positive"] = ["__cv_pose_cond", 0]
-                wired_pos = True
+                out["__cv_pose_ref_pos"] = {
+                    "class_type": "FluxKontextMultiReferenceLatentMethod",
+                    "_meta": {"title": "ComfyVault 正向参考潜空间模式"},
+                    "inputs": {
+                        "conditioning": ["__cv_pose_cond_pos", 0],
+                        "reference_latents_method": "index_timestep_zero",
+                    },
+                }
+                s_in["positive"] = ["__cv_pose_ref_pos", 0]
 
-        if not wired_pos and isinstance(orig_pos_ref, list):
-            # Fallback for non-CLIPTextEncode positive chains: attach VAE-encoded skeleton via ReferenceLatent
-            out["__cv_pose_vae_enc"] = {
-                "class_type": "VAEEncode",
-                "_meta": {"title": "ComfyVault OpenPose VAE 编码"},
-                "inputs": {
-                    "pixels": ["__cv_pose_load", 0],
-                    "vae": [vae_nid, 0],
-                },
-            }
-            out["__cv_pose_ref_lat"] = {
-                "class_type": "ReferenceLatent",
-                "_meta": {"title": "ComfyVault OpenPose 参考潜空间"},
-                "inputs": {
-                    "conditioning": orig_pos_ref,
-                    "latent": ["__cv_pose_vae_enc", 0],
-                },
-            }
-            s_in["positive"] = ["__cv_pose_ref_lat", 0]
+        # 5. Wire negative conditioning through TextEncodeKrea2OstrisEdit + FluxKontextMultiReferenceLatentMethod
+        orig_neg_ref = s_in.get("negative")
+        if isinstance(orig_neg_ref, list) and len(orig_neg_ref) >= 1:
+            neg_nid = str(orig_neg_ref[0])
+            neg_node = out.get(neg_nid)
+            if (
+                isinstance(neg_node, dict)
+                and str(neg_node.get("class_type") or "") == "CLIPTextEncode"
+                and isinstance(neg_node.get("inputs"), dict)
+                and "clip" in neg_node["inputs"]
+            ):
+                out["__cv_pose_cond_neg"] = {
+                    "class_type": "TextEncodeKrea2OstrisEdit",
+                    "_meta": {"title": "ComfyVault Krea2 负向骨架编码"},
+                    "inputs": {
+                        "clip": neg_node["inputs"]["clip"],
+                        "prompt": neg_node["inputs"].get("text", ""),
+                        "vae": [vae_nid, 0],
+                        "image1": ["__cv_pose_scale", 0],
+                    },
+                }
+                out["__cv_pose_ref_neg"] = {
+                    "class_type": "FluxKontextMultiReferenceLatentMethod",
+                    "_meta": {"title": "ComfyVault 负向参考潜空间模式"},
+                    "inputs": {
+                        "conditioning": ["__cv_pose_cond_neg", 0],
+                        "reference_latents_method": "index_timestep_zero",
+                    },
+                }
+                s_in["negative"] = ["__cv_pose_ref_neg", 0]
 
         return out, True
 
