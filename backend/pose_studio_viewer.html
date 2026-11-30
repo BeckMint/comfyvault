@@ -208,6 +208,29 @@ async function buildMannequin() {
   applyPoseInternal(currentPose, false);
 }
 
+function snapToGround() {
+  if (!skinnedMesh || !skinnedMesh.skeleton) return;
+  skinnedMesh.position.y = 0;
+  skinnedMesh.updateMatrixWorld(true);
+  skinnedMesh.skeleton.update();
+
+  let minY = Infinity;
+  const v = new THREE.Vector3();
+  const posAttr = skinnedMesh.geometry.attributes.position;
+  // Sample every 4th vertex through exact bone skinning for fast, accurate ground contact (palms/knees/feet/hips)
+  const step = Math.max(1, Math.floor(posAttr.count / 1200));
+  for (let i = 0; i < posAttr.count; i += step) {
+    v.fromBufferAttribute(posAttr, i);
+    skinnedMesh.applyBoneTransform(i, v);
+    v.applyMatrix4(skinnedMesh.matrixWorld);
+    if (Number.isFinite(v.y) && v.y < minY) minY = v.y;
+  }
+  if (Number.isFinite(minY)) {
+    skinnedMesh.position.y = -minY;
+    skinnedMesh.updateMatrixWorld(true);
+  }
+}
+
 function applyPoseInternal(pose, resetCamera = false) {
   if (!skinnedMesh) return;
   const bones = (pose && pose.bones) || {};
@@ -228,7 +251,7 @@ function applyPoseInternal(pose, resetCamera = false) {
     (modelRot[1] || 0) * DEG2RAD,
     (modelRot[2] || 0) * DEG2RAD
   );
-  skinnedMesh.updateMatrixWorld(true);
+  snapToGround();
 
   if (resetCamera) {
     frameCharacter();
