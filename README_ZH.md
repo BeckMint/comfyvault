@@ -1,10 +1,10 @@
 <div align="center">
 
-# ComfyVault `v0.1.88`
+# ComfyVault `v0.2.11`
 
-**面向 ComfyUI 的 AI 辅助本地创作工作台：三引擎看图反推与 AI 写词 · 智能 LoRA 自动触发词档案 · 可缩放原图/A-B 对比 · 可视化工作流启动台 · 实时显存/内存异常告警**
+**把一句想法、一张参考图，转成可执行的 ComfyUI 创作流程。AI 辅助写词、人物与姿态控制、LoRA 自动配置、生成与对比，让创意更快落地。**
 
-![Version](https://img.shields.io/badge/version-0.1.88-indigo) ![License](https://img.shields.io/badge/license-MIT-emerald) ![Local-First](https://img.shields.io/badge/100%25-%E6%9C%AC%E5%9C%B0%E8%BF%90%E8%A1%8C-sky) ![Bilingual](https://img.shields.io/badge/%E7%95%8C%E9%9D%A2-%E4%B8%AD%E6%96%87%20%7C%20EN-violet)
+![Version](https://img.shields.io/badge/version-0.2.11-indigo) ![License](https://img.shields.io/badge/license-MIT-emerald) ![Local-First](https://img.shields.io/badge/100%25-%E6%9C%AC%E5%9C%B0%E8%BF%90%E8%A1%8C-sky) ![Bilingual](https://img.shields.io/badge/%E7%95%8C%E9%9D%A2-%E4%B8%AD%E6%96%87%20%7C%20EN-violet)
 
 [English](README.md) · [简体中文](README_ZH.md)
 
@@ -16,9 +16,23 @@
 
 ---
 
-## 为什么做 ComfyVault？
+## 让创意转换更顺手
 
-ComfyUI 深度创作时，真正的效率瓶颈不只是翻找 `output/`，更是**看图反推写词、人物一致性控制、几十上百个 LoRA 的触发词/强度管理、多图细节对比与长任务防爆内存**。**ComfyVault** 运行在本地 `http://127.0.0.1:8189`，完全零云端依赖，用一整套 **AI 辅助创作闭环**把 ComfyUI 打造成真正顺手的本地工作室：
+**ComfyVault 是 ComfyUI 的 AI 辅助创作工作台。** 它把「想法 / 参考图 → 提示词 → 工作流 → 生成 → 对比微调」串在同一个界面里，减少反复复制提示词、查 LoRA 触发词、翻找输入图和切换窗口的操作。ComfyUI 负责实际生成，ComfyVault 帮你把创意整理成可执行、可比较、可继续修改的任务。
+
+### 从灵感到成品，五步完成一轮迭代
+
+1. **给出创意**：输入中文或英文想法，上传参考图，或在 3D 姿态工作室摆出动作与机位。
+2. **AI 转成提示词**：选择 Gemini 网页版、ChatGPT 网页版或本地 Qwen3-VL，辅助整理构图、光线、服装、动作和画面风格；预览后可继续修改。
+3. **直接准备工作流**：保留 `------` 上方的人物固定词，填入场景描述；按功能与工作流支持情况同步参考画幅、输入图片、LoRA 触发词和姿态控制。
+4. **提交生成并查看进度**：在工作台调整参数、运行已有工作流，查看任务进度和显存 / 内存告警。
+5. **对比后继续创作**：放大对照参考与成品，检查提示词、LoRA 和参数差异，从历史作品继续微调；原始想法随作品保存。
+
+**效率来自少做重复操作，并把每次尝试留下来。** 人物写真、参考图风格与构图转换、LoRA 效果试验、图生视频动作写词，都能沿用这套流程。AI 输出与姿态控制效果仍取决于模型、节点和工作流配置，生成前可以人工检查与调整。
+
+服务默认运行于 `http://127.0.0.1:8189`。作品索引与配置保存在本机；Gemini / ChatGPT 网页功能及 Civitai 查询需要联网，本地 Qwen3-VL 可用于离线视觉分析。
+
+### 常见创作环节与效率提升
 
 | ComfyUI 创作高频痛点 | ComfyVault 的 AI 辅助解决方案 |
 |---|---|
@@ -33,9 +47,16 @@ ComfyUI 深度创作时，真正的效率瓶颈不只是翻找 `output/`，更�
 
 ## AI 辅助核心亮点
 
+### 姿态创作：3D 摆姿与 OpenPose 参考控制
+
+- **3D 姿态工作室**：选择姿势、调整人体关节与整体朝向，设置正面、侧面、背面、俯拍或仰拍机位，生成姿态参考图供适配的 Qwen-Image 2.1 流程使用。
+- **参考图骨架提取**：反推时可提取 OpenPose / DWPose 骨架，并在支持的工作流中复用参考图与骨架。
+- **Krea2 姿态控制**：在适配的 Krea2 工作流中运行时接入姿态控制，并在作品详情与对比窗口查看控制标记和骨架预览。
+- **依赖说明**：相关功能需要对应模型、LoRA 与自定义节点；Krea2 控制路径使用 `ComfyUI-Krea2-Ostris-Edit`，本地视觉分析需要 `AILab_QwenVL_Advanced`。基础相册功能不依赖这些可选组件。
+
 ### 1. 三引擎 AI 看图反推 & 导演级高还原规则
 - **三引擎自由切换，无需额外买 API**：
-  - **Gemini 网页版 / ChatGPT 网页版**：复用你现有的网页端会员，本地独立浏览器登录态持久化，单对话自动复用并带每轮唯一标记防串词。
+  - **Gemini 网页版 / ChatGPT 网页版**：复用你现有的网页端会员，本地独立浏览器登录态持久化，参考图反推使用独立新对话，并带每轮唯一标记减少串词。
   - **本地 Qwen3-VL（100% 离线无审核）**：直连 ComfyUI 本地 `AILab_QwenVL_Advanced` 节点离线推理，跑完自动释放显存。
 - **高还原度构图、道具与皮肤质感锁**：
   - **首句机位透视 + 裁切边界锁**：首句直接锁定俯拍/仰拍/视角与真实底边裁切；所有肢体与道具按**画面屏幕左右坐标**锚定，杜绝左右镜像翻转。
@@ -174,7 +195,7 @@ npm run build
 ---
 
 ## 隐私与安全说明
-- 所有服务与数据均 **100% 运行在本地**（`127.0.0.1`），无任何云端上报。
+- 管理服务与作品索引运行在本机（`127.0.0.1`）。选择 Gemini / ChatGPT 网页引擎时，输入内容及附带参考图会发送给所选服务；Civitai 参数同步也需要联网。离线使用请配置本地 Qwen3-VL。
 - SQLite 数据库（`data/vault.db`）、WebP 缩略图缓存（`data/thumbs/`）、自定义工作流图标（`data/workflow_icons/`）、参考原图（`data/ref_images/`）与浏览器登录态（`data/web_llm_profile/`）均保存在 `ComfyVault/data/` 下，并已通过 `.gitignore` 排除。
 
 ## 开源协议

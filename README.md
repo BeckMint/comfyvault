@@ -1,10 +1,10 @@
 <div align="center">
 
-# ComfyVault `v0.1.88`
+# ComfyVault `v0.2.11`
 
-**The AI-Assisted Local Creative Studio for ComfyUI: 3-Engine Vision Reverse-Prompter & Inline AI Writer · Auto-Trigger LoRA Intelligence · Zoomable Reference & A/B Diff · Visual Workflow Launcher · Live VRAM/RAM Guard**
+**Turn an idea or reference image into a runnable ComfyUI creative workflow. AI-assisted prompting, character and pose control, automatic LoRA triggers, generation, and comparison keep your creative iterations moving.**
 
-![Version](https://img.shields.io/badge/version-0.1.88-indigo) ![License](https://img.shields.io/badge/license-MIT-emerald) ![Local-First](https://img.shields.io/badge/100%25-Local--First-sky) ![Bilingual](https://img.shields.io/badge/UI-EN%20%7C%20%E4%B8%AD%E6%96%87-violet)
+![Version](https://img.shields.io/badge/version-0.2.11-indigo) ![License](https://img.shields.io/badge/license-MIT-emerald) ![Local-First](https://img.shields.io/badge/100%25-Local--First-sky) ![Bilingual](https://img.shields.io/badge/UI-EN%20%7C%20%E4%B8%AD%E6%96%87-violet)
 
 [English](README.md) · [简体中文](README_ZH.md)
 
@@ -16,9 +16,23 @@
 
 ---
 
-## Why ComfyVault?
+## Keep creative conversion moving
 
-Running ComfyUI at scale turns `output/`, `workflows/`, `loras/`, and prompt iteration into daily friction. **ComfyVault** runs quietly alongside ComfyUI at `http://127.0.0.1:8189` and upgrades your local pipeline into an **AI-assisted, zero-cloud creative studio**:
+**ComfyVault is an AI-assisted creative workspace for ComfyUI.** It connects **idea / reference → prompt → workflow → generation → comparison and refinement** in one interface, reducing repeated prompt copying, LoRA trigger lookups, input-image hunting, and window switching. ComfyUI executes generation; ComfyVault helps turn your intent into tasks you can run, compare, and refine.
+
+### Five steps from inspiration to the next iteration
+
+1. **Start with intent**: Enter an idea in Chinese or English, upload a reference image, or arrange a pose and camera in the 3D Pose Studio.
+2. **Draft with AI**: Use Gemini Web, ChatGPT Web, or local Qwen3-VL to describe composition, lighting, clothing, action, and style. Review and edit the result before applying it.
+3. **Prepare the workflow directly**: Preserve fixed character words above `------` and fill the scene prompt. Depending on the selected feature and workflow, reuse reference dimensions, input images, LoRA triggers, and pose controls.
+4. **Generate with visibility**: Adjust parameters, run existing workflows, and follow execution progress and VRAM / RAM alerts.
+5. **Compare and continue**: Inspect reference/output details and prompt, LoRA, and parameter differences; refine an existing asset while retaining the original idea alongside the result.
+
+**The efficiency gain comes from fewer repetitive steps and reusable creative history.** The same loop supports character portraits, reference-inspired composition and style, LoRA experiments, and image-to-video motion prompting. AI output and pose fidelity depend on your models, nodes, and workflow configuration; prompts remain reviewable and editable.
+
+The app runs at `http://127.0.0.1:8189` by default. Asset indexes and settings stay on your machine. Gemini / ChatGPT web features and Civitai lookups require internet access; local Qwen3-VL provides an offline vision option.
+
+### Creative friction and workflow improvements
 
 | Common ComfyUI Pain Point | How ComfyVault Solves It |
 |---|---|
@@ -33,9 +47,16 @@ Running ComfyUI at scale turns `output/`, `workflows/`, `loras/`, and prompt ite
 
 ## AI-Assisted Highlights & Key Features
 
+### Pose creation: 3D posing and OpenPose reference control
+
+- **3D Pose Studio**: Choose a pose, adjust joints and body orientation, and compose front, side, back, high-angle, or low-angle views. Capture a pose reference for compatible Qwen-Image 2.1 workflows.
+- **Reference skeleton extraction**: Optionally extract an OpenPose / DWPose skeleton during reverse-prompting and reuse the reference and skeleton in supported workflows.
+- **Krea2 pose control**: Inject pose control at runtime into compatible Krea2 workflows, with control badges and skeleton previews in asset details and comparison views.
+- **Dependencies**: These features require the appropriate models, LoRAs, and custom nodes. The Krea2 control path uses `ComfyUI-Krea2-Ostris-Edit`; local vision analysis requires `AILab_QwenVL_Advanced`. Basic gallery features do not require these optional components.
+
 ### 1. 3-Engine AI Vision Reverse-Prompter & Director-Grade Fidelity Lock
 - **Three Engines, Zero Extra API Bills**:
-  - **Gemini Web** & **ChatGPT Web**: Reuse your existing web subscription via a persistent local browser profile (auto session reuse with unique per-turn markers so replies never mix).
+  - **Gemini Web** & **ChatGPT Web**: Reuse your existing web subscription via a persistent local browser profile (fresh chats for image reverse-prompting and unique per-turn markers to reduce reply mixing).
   - **Local Qwen3-VL (100% Offline & Uncensored)**: Calls ComfyUI's local `AILab_QwenVL_Advanced` node completely offline, with automatic VRAM unload after inference.
 - **High-Fidelity Composition, Props & Skin Surface Rules**:
   - **First-Sentence Camera & Hard-Crop Lock**: Leads directly with camera elevation, pitch, azimuth, and real visible bottom crop boundary; anchors every limb and prop to **viewer-frame left/right coordinates** to prevent mirror flips.
@@ -174,7 +195,7 @@ npm run build
 ---
 
 ## Privacy & Security
-- Runs **100% locally** (`127.0.0.1`) with zero telemetry or cloud accounts required.
+- The management service and asset index run locally (`127.0.0.1`). Selecting Gemini / ChatGPT web engines sends your input and attached references to that provider; Civitai sync also requires internet access. Configure local Qwen3-VL for offline vision use.
 - Your SQLite database (`data/vault.db`), cached WebP thumbnails (`data/thumbs/`), custom workflow icons (`data/workflow_icons/`), reference images (`data/ref_images/`), and optional browser login profile (`data/web_llm_profile/`) stay exclusively inside `ComfyVault/data/` and are ignored by `.gitignore`.
 
 ## License
